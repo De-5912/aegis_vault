@@ -46,4 +46,15 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
-\n# Security and Secretsn**/local.propertiesn*.jksn*.keystoren.envn.env.*n!.env.examplen*.aegisn*.sqlite\
+
+# Security and Secrets
+**/local.properties
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+*.aegis
+*.sqlite
+/secrets/
+/credentials/

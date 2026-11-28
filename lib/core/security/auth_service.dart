@@ -82,32 +82,49 @@ class AuthService extends ChangeNotifier {
       wrappingKey: masterKey,
     );
 
-    // 4. Derive Local PIN Key using Argon2id
+    // Generate Common PIN Salt/Hash for verification
     final pinSalt = _crypto.generateRandomBytes(16);
-    final pinKey = await _crypto.deriveKeyArgon2id(
+    final pinHashBytes = await _crypto.deriveKeyArgon2id(
       passphrase: pin,
       salt: pinSalt,
+      iterations: 1,
+    );
+    await _secureStorage.savePinData(
+      pinHash: base64Encode(pinHashBytes),
+      pinSalt: base64Encode(pinSalt),
     );
 
-    // 5. Wrap VEK with Local PIN Key
-    final wrappedVekLocal = await _crypto.wrapKey(
-      vek: vek,
-      wrappingKey: pinKey,
-    );
+    // Security Migration Phase 2: Do NOT store PIN-only bypass if biometrics enabled
+    if (enableBiometrics) {
+      final biometricSecretBytes = _crypto.generateRandomBytes(32);
+      final biometricSecretStr = base64Encode(biometricSecretBytes);
+      final mfaSalt = _crypto.generateRandomBytes(16);
+      final mfaKey = await _crypto.deriveKeyArgon2id(
+        passphrase: '$biometricSecretStr:$pin',
+        salt: mfaSalt,
+      );
+      final wrappedVekBiometric = await _crypto.wrapKey(
+        vek: vek,
+        wrappingKey: mfaKey,
+      );
+      wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
 
-    // 6. Generate Biometric Secret & Wrap VEK for 2-Stage MFA
-    final biometricSecretBytes = _crypto.generateRandomBytes(32);
-    final biometricSecretStr = base64Encode(biometricSecretBytes);
-    final mfaSalt = _crypto.generateRandomBytes(16);
-    final mfaKey = await _crypto.deriveKeyArgon2id(
-      passphrase: '$biometricSecretStr:$pin',
-      salt: mfaSalt,
-    );
-    final wrappedVekBiometric = await _crypto.wrapKey(
-      vek: vek,
-      wrappingKey: mfaKey,
-    );
-    wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
+      await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
+      await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
+      await _secureStorage.deleteWrappedVekLocal();
+    } else {
+      final pinKey = await _crypto.deriveKeyArgon2id(
+        passphrase: pin,
+        salt: pinSalt,
+      );
+      final wrappedVekLocal = await _crypto.wrapKey(
+        vek: vek,
+        wrappingKey: pinKey,
+      );
+      await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
+      await _secureStorage.deleteWrappedVekBiometric();
+      await _secureStorage.deleteBiometricLocalSecret();
+    }
 
     // 7. Generate Emergency Recovery Key
     final recoveryKey = _crypto.generateEmergencyRecoveryKey();
@@ -123,19 +140,6 @@ class AuthService extends ChangeNotifier {
     );
     wrappedVekRecovery['salt'] = base64Encode(recoverySalt);
 
-    // 8. Save local PIN data & biometric secret in secure storage
-    final pinHashBytes = await _crypto.deriveKeyArgon2id(
-      passphrase: pin,
-      salt: pinSalt,
-      iterations: 1,
-    );
-    await _secureStorage.savePinData(
-      pinHash: base64Encode(pinHashBytes),
-      pinSalt: base64Encode(pinSalt),
-    );
-    await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
-    await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
-    await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
     await _secureStorage.setBiometricsEnabled(enableBiometrics);
     _biometricEnabled = enableBiometrics;
 
@@ -212,41 +216,52 @@ class AuthService extends ChangeNotifier {
     }
 
     // Require Stage 1 completion if biometrics is enabled
-    if (_biometricAvailable && _biometricEnabled && !_stage1DeviceAuthPassed) {
+    if (_biometricEnabled && !_stage1DeviceAuthPassed) {
       throw Exception('Please complete Stage 1 Device Authentication first.');
     }
 
     final pinSaltStr = await _secureStorage.getPinSalt();
-    final wrappedVekLocalStr = await _secureStorage.getWrappedVekLocal();
-    final wrappedVekBiometricStr = await _secureStorage.getWrappedVekBiometric();
-
-    if (pinSaltStr == null || wrappedVekLocalStr == null) {
+    if (pinSaltStr == null) {
       throw Exception('Local PIN authentication not configured. Use Master Passphrase.');
     }
-
+    
     final pinSalt = base64Decode(pinSaltStr);
     List<int>? vek;
 
     try {
-      // 1. If 2-Stage MFA was executed with biometric secret available
-      if (_biometricEnabled && _stage1BiometricSecret != null && wrappedVekBiometricStr != null) {
+      if (_biometricEnabled) {
+        // STRICT BIOMETRIC ENFORCEMENT:
+        // Attackers who bypass UI cannot unwrap the VEK without the biometric secret.
+        // We reject falling back to PIN-only unwrapping if biometrics are mandated.
+        final wrappedVekBiometricStr = await _secureStorage.getWrappedVekBiometric();
+        if (_stage1BiometricSecret == null || wrappedVekBiometricStr == null) {
+           throw Exception('Biometric key material missing or stage 1 bypassed.');
+        }
+
         final wrappedVekBiometric = jsonDecode(wrappedVekBiometricStr) as Map<String, dynamic>;
         final mfaSaltStr = wrappedVekBiometric['salt'] as String?;
-        if (mfaSaltStr != null) {
-          final mfaSalt = base64Decode(mfaSaltStr);
-          final mfaKey = await _crypto.deriveKeyArgon2id(
-            passphrase: '$_stage1BiometricSecret:$pin',
-            salt: mfaSalt,
-          );
-          vek = await _crypto.unwrapKey(
-            wrappedPayload: wrappedVekBiometric,
-            wrappingKey: mfaKey,
-          );
+        if (mfaSaltStr == null) throw Exception('MFA Salt missing');
+        
+        final mfaSalt = base64Decode(mfaSaltStr);
+        final mfaKey = await _crypto.deriveKeyArgon2id(
+          passphrase: '$_stage1BiometricSecret:$pin',
+          salt: mfaSalt,
+        );
+        vek = await _crypto.unwrapKey(
+          wrappedPayload: wrappedVekBiometric,
+          wrappingKey: mfaKey,
+        );
+        
+        // Security Migration: Delete legacy PIN-only bypass if it still exists
+        final legacyPinWrap = await _secureStorage.getWrappedVekLocal();
+        if (legacyPinWrap != null) {
+            await _secureStorage.deleteWrappedVekLocal();
         }
-      }
-
-      // 2. Fallback to PIN-only unwrapping if MFA unwrapping didn't apply
-      if (vek == null) {
+      } else {
+        // Biometrics disabled by user, fallback to PIN-only unwrapping
+        final wrappedVekLocalStr = await _secureStorage.getWrappedVekLocal();
+        if (wrappedVekLocalStr == null) throw Exception('Local PIN key material missing.');
+        
         final wrappedVekLocal = jsonDecode(wrappedVekLocalStr) as Map<String, dynamic>;
         final pinKey = await _crypto.deriveKeyArgon2id(
           passphrase: pin,
@@ -281,7 +296,7 @@ class AuthService extends ChangeNotifier {
         _lockoutUntil = DateTime.now().add(const Duration(seconds: 30));
       }
       notifyListeners();
-      throw Exception('Incorrect PIN. Attempt $_failedPinAttempts.');
+      throw Exception('Incorrect PIN or compromised credentials. Attempt $_failedPinAttempts.');
     }
   }
 
@@ -320,6 +335,15 @@ class AuthService extends ChangeNotifier {
       _isUnlocked = true;
       _failedPinAttempts = 0;
       _stage1DeviceAuthPassed = true;
+      
+      // Perform security migration on master passphrase unlock if biometrics enabled
+      if (_biometricEnabled) {
+          final legacyPinWrap = await _secureStorage.getWrappedVekLocal();
+          if (legacyPinWrap != null) {
+              await _secureStorage.deleteWrappedVekLocal();
+          }
+      }
+      
       notifyListeners();
       return true;
     } catch (e) {
@@ -419,42 +443,49 @@ class AuthService extends ChangeNotifier {
     final restoredVaultData = VaultData.deserialize(payloadStr);
 
     final pinSalt = _crypto.generateRandomBytes(16);
-    final pinKey = await _crypto.deriveKeyArgon2id(
-      passphrase: newPin,
-      salt: pinSalt,
-    );
-
-    final wrappedVekLocal = await _crypto.wrapKey(
-      vek: vek,
-      wrappingKey: pinKey,
-    );
-
-    final biometricSecretBytes = _crypto.generateRandomBytes(32);
-    final biometricSecretStr = base64Encode(biometricSecretBytes);
-    final mfaSalt = _crypto.generateRandomBytes(16);
-    final mfaKey = await _crypto.deriveKeyArgon2id(
-      passphrase: '$biometricSecretStr:$newPin',
-      salt: mfaSalt,
-    );
-    final wrappedVekBiometric = await _crypto.wrapKey(
-      vek: vek,
-      wrappingKey: mfaKey,
-    );
-    wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
-
     final pinHashBytes = await _crypto.deriveKeyArgon2id(
       passphrase: newPin,
       salt: pinSalt,
       iterations: 1,
     );
-
+    
     await _secureStorage.savePinData(
       pinHash: base64Encode(pinHashBytes),
       pinSalt: base64Encode(pinSalt),
     );
-    await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
-    await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
-    await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
+
+    if (enableBiometrics) {
+      final biometricSecretBytes = _crypto.generateRandomBytes(32);
+      final biometricSecretStr = base64Encode(biometricSecretBytes);
+      final mfaSalt = _crypto.generateRandomBytes(16);
+      final mfaKey = await _crypto.deriveKeyArgon2id(
+        passphrase: '$biometricSecretStr:$newPin',
+        salt: mfaSalt,
+      );
+      final wrappedVekBiometric = await _crypto.wrapKey(
+        vek: vek,
+        wrappingKey: mfaKey,
+      );
+      wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
+
+      await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
+      await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
+      await _secureStorage.deleteWrappedVekLocal();
+    } else {
+      final pinKey = await _crypto.deriveKeyArgon2id(
+        passphrase: newPin,
+        salt: pinSalt,
+      );
+      final wrappedVekLocal = await _crypto.wrapKey(
+        vek: vek,
+        wrappingKey: pinKey,
+      );
+      
+      await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
+      await _secureStorage.deleteBiometricLocalSecret();
+      await _secureStorage.deleteWrappedVekBiometric();
+    }
+
     await _secureStorage.setBiometricsEnabled(enableBiometrics);
 
     await _localStorage.saveEnvelope(backupEnvelope);
@@ -511,7 +542,63 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setBiometricsEnabled(bool enabled) async {
+  /// Securely enable or disable biometric auth requiring current PIN
+  Future<void> setBiometricsEnabled(bool enabled, String pin) async {
+    if (!_isUnlocked || _vek == null) {
+      throw Exception('Vault must be unlocked to change biometric settings.');
+    }
+    
+    // 1. Verify PIN before allowing toggle
+    final pinSaltStr = await _secureStorage.getPinSalt();
+    final pinHashStr = await _secureStorage.getPinHash();
+    if (pinSaltStr == null || pinHashStr == null) {
+       throw Exception('Local PIN data corrupted or missing.');
+    }
+    
+    final pinSalt = base64Decode(pinSaltStr);
+    final attemptedHashBytes = await _crypto.deriveKeyArgon2id(
+      passphrase: pin,
+      salt: pinSalt,
+      iterations: 1,
+    );
+    
+    if (base64Encode(attemptedHashBytes) != pinHashStr) {
+      throw Exception('Incorrect PIN.');
+    }
+    
+    // 2. Perform Toggle and Re-wrap
+    if (enabled) {
+      final biometricSecretBytes = _crypto.generateRandomBytes(32);
+      final biometricSecretStr = base64Encode(biometricSecretBytes);
+      final mfaSalt = _crypto.generateRandomBytes(16);
+      final mfaKey = await _crypto.deriveKeyArgon2id(
+        passphrase: '$biometricSecretStr:$pin',
+        salt: mfaSalt,
+      );
+      final wrappedVekBiometric = await _crypto.wrapKey(
+        vek: _vek!,
+        wrappingKey: mfaKey,
+      );
+      wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
+
+      await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
+      await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
+      await _secureStorage.deleteWrappedVekLocal();
+    } else {
+      final pinKey = await _crypto.deriveKeyArgon2id(
+        passphrase: pin,
+        salt: pinSalt,
+      );
+      final wrappedVekLocal = await _crypto.wrapKey(
+        vek: _vek!,
+        wrappingKey: pinKey,
+      );
+      
+      await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
+      await _secureStorage.deleteBiometricLocalSecret();
+      await _secureStorage.deleteWrappedVekBiometric();
+    }
+    
     await _secureStorage.setBiometricsEnabled(enabled);
     _biometricEnabled = enabled;
     notifyListeners();

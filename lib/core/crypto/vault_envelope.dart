@@ -38,9 +38,17 @@ class VaultEnvelope {
   }
 
   factory VaultEnvelope.fromJson(Map<String, dynamic> json) {
+    if (json['magic'] != currentMagic) {
+      throw FormatException('Invalid or unsupported Aegis Vault magic header.');
+    }
+    
+    if (json['version'] != currentVersion) {
+      throw FormatException('Unsupported Aegis Vault format version.');
+    }
+
     return VaultEnvelope(
-      version: json['version'] as int? ?? 1,
-      magic: json['magic'] as String? ?? '',
+      version: json['version'] as int,
+      magic: json['magic'] as String,
       kdf: Map<String, dynamic>.from(json['kdf'] as Map),
       wrappedVekMaster: Map<String, dynamic>.from(json['wrappedVekMaster'] as Map),
       wrappedVekRecovery: json['wrappedVekRecovery'] != null
@@ -55,6 +63,9 @@ class VaultEnvelope {
   String serialize() => jsonEncode(toJson());
 
   factory VaultEnvelope.deserialize(String jsonStr) {
+    if (jsonStr.length > 50 * 1024 * 1024) { // Arbitrary 50MB protection
+      throw FormatException('Vault payload exceeds maximum safe bounds.');
+    }
     final map = jsonDecode(jsonStr) as Map<String, dynamic>;
     return VaultEnvelope.fromJson(map);
   }

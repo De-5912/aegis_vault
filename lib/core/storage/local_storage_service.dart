@@ -22,21 +22,60 @@ class LocalStorageService {
 
   Future<void> saveEnvelope(VaultEnvelope envelope) async {
     final file = await _getVaultFile();
-    await file.writeAsString(envelope.serialize(), flush: true);
+    final tempFile = File('${file.path}.tmp');
+
+    // Phase 5: Secure Local Storage Atomic Writes
+    // Write securely to a temporary file first
+    await tempFile.writeAsString(envelope.serialize(), flush: true);
+
+    // If writing succeeds, atomically swap it with the actual vault file
+    if (await file.exists()) {
+      final backupFile = File('${file.path}.bak');
+      await file.rename(backupFile.path);
+      await tempFile.rename(file.path);
+      await backupFile.delete(); // Delete the old version only after success
+    } else {
+      await tempFile.rename(file.path);
+    }
   }
 
   Future<VaultEnvelope?> loadEnvelope() async {
     final file = await _getVaultFile();
+    
+    // Check for incomplete atomic rename recovery
+    final tempFile = File('${file.path}.tmp');
+    final backupFile = File('${file.path}.bak');
+    
+    if (!await file.exists() && await backupFile.exists()) {
+        await backupFile.rename(file.path); // Recover from failed rename
+    }
+
     if (!await file.exists()) return null;
+    
+    // Cleanup dangling temp files from crashes
+    if (await tempFile.exists()) {
+       await tempFile.delete();
+    }
+    
     final content = await file.readAsString();
     if (content.trim().isEmpty) return null;
-    return VaultEnvelope.deserialize(content);
+    
+    try {
+      return VaultEnvelope.deserialize(content);
+    } catch (e) {
+      // If primary parsing fails but we have a backup file (extremely rare if we swapped correctly),
+      // we could fallback, but usually we just fail safely here.
+      throw Exception('Vault envelope is corrupted.');
+    }
   }
 
   Future<void> wipeVaultFile() async {
     final file = await _getVaultFile();
-    if (await file.exists()) {
-      await file.delete();
-    }
+    final tempFile = File('${file.path}.tmp');
+    final backupFile = File('${file.path}.bak');
+
+    if (await file.exists()) await file.delete();
+    if (await tempFile.exists()) await tempFile.delete();
+    if (await backupFile.exists()) await backupFile.delete();
   }
 }

@@ -24,6 +24,10 @@ class SecureStorageService {
     return await _storage.read(key: _keyWrappedVekLocal);
   }
 
+  Future<void> deleteWrappedVekLocal() async {
+    await _storage.delete(key: _keyWrappedVekLocal);
+  }
+
   Future<void> saveWrappedVekBiometric(String jsonPayload) async {
     await _storage.write(key: _keyWrappedVekBiometric, value: jsonPayload);
   }
@@ -32,12 +36,20 @@ class SecureStorageService {
     return await _storage.read(key: _keyWrappedVekBiometric);
   }
 
+  Future<void> deleteWrappedVekBiometric() async {
+    await _storage.delete(key: _keyWrappedVekBiometric);
+  }
+
   Future<void> saveBiometricLocalSecret(String secret) async {
     await _storage.write(key: _keyBiometricLocalSecret, value: secret);
   }
 
   Future<String?> getBiometricLocalSecret() async {
     return await _storage.read(key: _keyBiometricLocalSecret);
+  }
+
+  Future<void> deleteBiometricLocalSecret() async {
+    await _storage.delete(key: _keyBiometricLocalSecret);
   }
 
   Future<void> savePinData({required String pinHash, required String pinSalt}) async {
