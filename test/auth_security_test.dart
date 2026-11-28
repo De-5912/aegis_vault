@@ -36,5 +36,23 @@ void main() {
       expect(key1.contains('-'), isTrue);
       expect(key1.replaceAll('-', '').length, equals(64));
     });
+    
+    test('Strict Biometric KDF Key Generation', () async {
+      final biometricSecret = 'aB3dE5fG...'; // simulated base64 secret from Keystore
+      final userPin = '123456';
+      final salt = crypto.generateRandomBytes(16);
+      
+      final strictKey = await crypto.deriveKeyArgon2id(
+        passphrase: '$biometricSecret:$userPin',
+        salt: salt,
+      );
+      
+      final bypassKey = await crypto.deriveKeyArgon2id(
+        passphrase: userPin,
+        salt: salt,
+      );
+      
+      expect(strictKey, isNot(equals(bypassKey)));
+    });
   });
 }

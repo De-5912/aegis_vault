@@ -13,6 +13,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _passphraseController = TextEditingController();
+  final _pinController = TextEditingController();
 
   Future<void> _viewRecoveryKey() async {
     _passphraseController.clear();
@@ -65,6 +66,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       },
     );
 
+    _passphraseController.clear(); // Sanitize
+
     if (verified == true && mounted) {
       final authService = context.read<AuthService>();
       final key = authService.currentEnvelope?.wrappedVekRecovery != null
@@ -107,6 +110,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
         ),
+      );
+    }
+  }
+
+  Future<void> _toggleBiometrics(bool newValue) async {
+    _pinController.clear();
+    final authService = context.read<AuthService>();
+
+    final verified = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: ObsidianTokens.midnight,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
+            side: const BorderSide(color: ObsidianTokens.slateBorder),
+          ),
+          title: const Text('Security Verification', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                newValue ? 'Enter your PIN to enable biometrics:' : 'Enter your PIN to disable biometrics and rely only on PIN:',
+                style: const TextStyle(color: ObsidianTokens.mutedSilver, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              AegisTextField(
+                controller: _pinController,
+                label: 'Aegis PIN',
+                isPassword: true,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel', style: TextStyle(color: ObsidianTokens.mutedSilver)),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                try {
+                  // Verify PIN and apply setting in one step using the new method
+                  await authService.setBiometricsEnabled(newValue, _pinController.text);
+                  if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                } catch (e) {
+                  if (dialogContext.mounted) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+                    );
+                  }
+                }
+              },
+              child: const Text('Verify & Save'),
+            ),
+          ],
+        );
+      },
+    );
+
+    _pinController.clear(); // Sanitize
+    if (verified == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(newValue ? 'Biometrics enabled securely' : 'Biometrics disabled securely')),
       );
     }
   }
@@ -165,7 +231,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: authService.biometricEnabled,
               activeThumbColor: ObsidianTokens.imperialViolet,
               onChanged: (val) {
-                authService.setBiometricsEnabled(val);
+                _toggleBiometrics(val);
               },
             ),
             const Divider(color: ObsidianTokens.slateBorder),

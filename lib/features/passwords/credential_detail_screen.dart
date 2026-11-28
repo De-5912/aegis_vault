@@ -202,7 +202,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                     const Text('Category', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ObsidianTokens.platinum)),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
-                      value: _selectedCategory,
+                      initialValue: _selectedCategory,
                       dropdownColor: ObsidianTokens.midnight,
                       items: const [
                         DropdownMenuItem(value: 'Websites', child: Text('Websites')),
