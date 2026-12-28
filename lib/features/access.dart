@@ -235,7 +235,7 @@ class _AccessForm extends State<AccessForm> {
     try {
       final result = await BackupService().readBackupFile();
       if (result != null) {
-        a.pendingImport = result;
+        a.selectImport(result);
         if (mounted) {
           setState(() {
             backup = result;
@@ -290,8 +290,12 @@ class _AccessForm extends State<AccessForm> {
           if (a.isVaultCreated &&
               !await confirm(
                 context,
-                'Replace current vault?',
-                'This replaces all records and local access. Export a backup first. Records are never merged.',
+                a.unreadable
+                    ? 'Recover damaged vault?'
+                    : 'Replace current vault?',
+                a.unreadable
+                    ? 'The original file will be kept separately. This backup becomes your active vault.'
+                    : 'This replaces all records and local access. Export a backup first. Records are never merged.',
                 'Replace vault',
               )) {
             return;
@@ -344,7 +348,7 @@ class _AccessForm extends State<AccessForm> {
             const Text('VAULT LOCKED', style: eyebrow),
             const SizedBox(height: 10),
             const Text('Unlock Aegis Vault', style: heading),
-            if (a.pendingImport != null)
+            if (a.pendingImport != null && !a.unreadable)
               const Text(
                 'After unlocking, continue your restore under Settings.',
               ),
@@ -486,6 +490,13 @@ class _AccessForm extends State<AccessForm> {
               onPressed: busy ? null : () => openAccess(context, Mode.previous),
               child: const Text('Recover previous version'),
             ),
+            if (a.unreadable)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => openAccess(context, Mode.restore),
+                child: const Text('Restore from encrypted backup'),
+              ),
           ],
         ],
       ),

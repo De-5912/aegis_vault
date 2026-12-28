@@ -63,6 +63,13 @@ class AuthService extends ChangeNotifier {
   VaultData? _data;
   VaultEnvelope? _current;
   VaultEnvelope? pendingImport;
+  VaultEnvelope? _damaged;
+  bool unreadable = false;
+  void selectImport(VaultEnvelope? file) {
+    pendingImport = file;
+    notifyListeners();
+  }
+
   String? _emergency;
   String? get emergency => _emergency;
   VaultData? get vaultData => _data;
@@ -90,15 +97,25 @@ class AuthService extends ChangeNotifier {
     } catch (_) {
       biometricAvailable = false;
     }
+    if (isVaultCreated) {
+      try {
+        final env = await _local.loadEnvelope();
+        legacy = env?.localSlot == null;
+        try {
+          biometricEnabled =
+              (await _secure.profile(env?.localSlot))?['device'] == true;
+        } catch (_) {
+          /* Portable recovery remains available. */
+        }
+      } on FormatException {
+        unreadable = true;
+      } catch (_) {
+        startupError = true;
+      }
+    }
     try {
       final n = int.tryParse(await _secure.read('lock_timeout_minutes') ?? '');
       if (n != null && n >= 1 && n <= 60) lockTimeoutMinutes = n;
-      if (isVaultCreated) {
-        final env = await _local.loadEnvelope();
-        legacy = env?.localSlot == null;
-        biometricEnabled =
-            (await _secure.profile(env?.localSlot))?['device'] == true;
-      }
     } catch (_) {
       /* Keep independent recovery available. */
     }
@@ -150,6 +167,8 @@ class AuthService extends ChangeNotifier {
   }) {
     _check(token);
     _reset();
+    unreadable = false;
+    _damaged = null;
     _current = env;
     _vek = Uint8List.fromList(key);
     _data = data;
@@ -254,7 +273,16 @@ class AuthService extends ChangeNotifier {
         ? await _pin(env.localSlot, text, token)
         : await _portable(env, text, access);
     try {
-      final data = await _decode(env.encryptedPayload, key);
+      late VaultData data;
+      try {
+        data = await _decode(env.encryptedPayload, key);
+      } catch (_) {
+        _check(token);
+        _damaged = env;
+        unreadable = true;
+        notifyListeners();
+        rethrow;
+      }
       try {
         biometricEnabled =
             (await _secure.profile(env.localSlot))?['device'] == true;
@@ -306,7 +334,7 @@ class AuthService extends ChangeNotifier {
       throw const FormatException('Invalid PIN');
     }
     if (device && !biometricAvailable) throw StateError('Device unavailable');
-    final old = _current;
+    final old = _current ?? _damaged;
     final slot = _crypto
         .generateRandomBytes(16)
         .map((n) => n.toRadixString(16).padLeft(2, '0'))
@@ -342,6 +370,7 @@ class AuthService extends ChangeNotifier {
         expected: old,
         creating: !isVaultCreated,
         recovering: recovery,
+        requireDamaged: recovery && old == null && unreadable,
         beforeCommit: () => _check(token),
       );
     } catch (_) {
@@ -351,8 +380,16 @@ class AuthService extends ChangeNotifier {
     isVaultCreated = true;
     biometricEnabled = device;
     legacy = false;
-    if (old != null) await _retire(old.localSlot);
+    if (old != null) {
+      await _retire(old.localSlot);
+    } else if (recovery && !unreadable) {
+      await _retire(env.localSlot);
+    } else if (recovery) {
+      cleanupWarning = true;
+    }
     if (token != _epoch) notifyListeners();
+    _attempts = 0;
+    _retry = null;
     return next;
   }
 
@@ -416,7 +453,7 @@ class AuthService extends ChangeNotifier {
     required String newPin,
     required bool device,
   }) => _serial((token) async {
-    if (isVaultCreated && !isUnlocked && backup != null) {
+    if (isVaultCreated && !isUnlocked && !unreadable && backup != null) {
       throw StateError('Unlock before replacing');
     }
     final env = backup ?? (await _local.previous())!;
@@ -429,7 +466,7 @@ class AuthService extends ChangeNotifier {
         key,
         newPin,
         device,
-        recovery: backup == null,
+        recovery: backup == null || unreadable,
       );
       pendingImport = null;
       _publish(token, next, key, data);
@@ -482,7 +519,7 @@ class AuthService extends ChangeNotifier {
     await _verify(token, proof, access);
     _check(token);
     final slot = _current!.localSlot;
-    await _local.wipeVaultFile();
+    await _local.wipeVaultFile(_current!);
     _reset();
     pendingImport = null;
     isVaultCreated = false;

@@ -220,6 +220,49 @@ void main() {
       expect(auth.legacy, false);
     },
   );
+  test('disaster import preserves unreadable bytes and refuses a healthy locked vault', () async {
+    await create();
+    final backup = (await disk.loadEnvelope())!.withSlot(null);
+    auth.lockVault();
+    Future<void> restore() => auth.restore(
+      backup: backup,
+      access: Access.master,
+      proof: master,
+      newPin: pin,
+      device: false,
+    );
+    await expectLater(restore(), throwsStateError);
+    final file = File('${directory.path}/aegis_vault.db');
+    await file.writeAsString('unexpected bytes');
+    await auth.init();
+    expect(auth.unreadable, isTrue);
+    await restore();
+    expect(auth.unreadable, isFalse);
+    final preserved = directory.listSync().whereType<File>().singleWhere(
+      (f) => f.path.contains('.saved.'),
+    );
+    expect(await preserved.readAsString(), 'unexpected bytes');
+    await add('new');
+    await expectLater(disk.wipeVaultFile(backup), throwsStateError);
+    await auth.wipeVault(master, Access.master);
+    expect(await disk.hasVaultFile(), isFalse);
+    expect(secure.values, isEmpty);
+    expect(auth.vaultData, isNull);
+  });
+  test(
+    'PIN cooldown blocks further local attempts and master recovery clears it',
+    () async {
+      await create();
+      auth.lockVault();
+      for (var i = 0; i < 5; i++) {
+        await expectLater(auth.unlock(Access.pin, '000000'), throwsA(anything));
+      }
+      expect(auth.waitSeconds, greaterThan(0));
+      await expectLater(auth.unlock(Access.pin, pin), throwsStateError);
+      await auth.unlock(Access.master, master);
+      expect(auth.waitSeconds, 0);
+    },
+  );
   test('unsupported KDF is rejected before derivation', () async {
     await create();
     final e = (await disk.loadEnvelope())!;

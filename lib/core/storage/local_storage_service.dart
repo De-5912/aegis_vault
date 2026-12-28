@@ -97,6 +97,7 @@ class LocalStorageService {
     VaultEnvelope? expected,
     bool creating = false,
     bool recovering = false,
+    bool requireDamaged = false,
     void Function()? beforeCommit,
   }) => _serialize((file) async {
     envelope.validate();
@@ -107,11 +108,22 @@ class LocalStorageService {
             (await readFile(live)).serialize() != expected.serialize())) {
       throw StateError('Vault changed on disk. Lock and reopen.');
     }
+    if (requireDamaged) {
+      if (live == null) throw StateError('Vault disappeared');
+      try {
+        await readFile(live);
+        throw StateError('Unlock the existing vault first');
+      } on FormatException {
+        // Explicit disaster recovery. Preserve the original bytes below.
+      }
+    }
     final backup = _side(file, 'bak');
     final temp = _side(file, 'tmp');
     // Never truncate a lone temp file left by a previous version.
     if (live?.path == temp.path) await temp.rename(file.path);
-    await _writeChecked(temp, envelope.serialize());
+    // Keep an interrupted first write distinct from the v1 recovery file.
+    final staged = _side(file, 'writing');
+    await _writeChecked(staged, envelope.serialize());
     if (await file.exists()) {
       if (recovering) {
         // Keep both the selected backup and the damaged or newer primary.
@@ -126,11 +138,25 @@ class LocalStorageService {
       }
     }
     beforeCommit?.call();
-    await temp.rename(file.path);
+    await staged.rename(file.path);
+    // Do not report a failed commit if cleaning a stale v1 temp file fails.
+    try {
+      if (await temp.exists()) await temp.delete();
+    } on FileSystemException {
+      // The active vault has precedence over this encrypted remnant.
+    }
   });
 
-  Future<void> wipeVaultFile() => _serialize((file) async {
+  Future<void> wipeVaultFile(VaultEnvelope expected) => _serialize((
+    file,
+  ) async {
+    final active = await _active(file);
+    if (active == null ||
+        (await readFile(active)).serialize() != expected.serialize()) {
+      throw StateError('Refusing to erase a different vault');
+    }
     for (final f in [
+      _side(file, 'writing'),
       _side(file, 'previous'),
       _side(file, 'tmp'),
       _side(file, 'bak'),

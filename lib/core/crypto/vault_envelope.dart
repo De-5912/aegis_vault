@@ -134,7 +134,11 @@ class VaultEnvelope {
     if (jsonStr.length > maxBytes) {
       throw FormatException('Vault payload exceeds maximum safe bounds.');
     }
-    final map = jsonDecode(jsonStr) as Map<String, dynamic>;
-    return VaultEnvelope.fromJson(map);
+    try {
+      final map = jsonDecode(jsonStr) as Map<String, dynamic>;
+      return VaultEnvelope.fromJson(map);
+    } on TypeError {
+      throw const FormatException('Malformed vault document');
+    }
   }
 }
