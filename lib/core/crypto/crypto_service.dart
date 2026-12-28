@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:isolate';
 import 'dart:typed_data';
+
 import 'package:cryptography/cryptography.dart';
 
 class CryptoService {
@@ -25,28 +27,29 @@ class CryptoService {
     int parallelism = 1,
     int hashLength = 32,
   }) async {
-    final argon2 = Argon2id(
-      memory: memory,
-      iterations: iterations,
-      parallelism: parallelism,
-      hashLength: hashLength,
-    );
+    return Isolate.run(() async {
+      final argon2 = Argon2id(
+        memory: memory,
+        iterations: iterations,
+        parallelism: parallelism,
+        hashLength: hashLength,
+      );
 
-    final secretKey = await argon2.deriveKeyFromPassword(
-      password: passphrase,
-      nonce: salt,
-    );
+      final secretKey = await argon2.deriveKeyFromPassword(
+        password: passphrase,
+        nonce: salt,
+      );
 
-    return await secretKey.extractBytes();
+      return Uint8List.fromList(await secretKey.extractBytes());
+    });
   }
 
   /// Encrypt arbitrary byte data with AES-256-GCM
   Future<Map<String, String>> encryptAesGcm({
     required List<int> data,
     required List<int> keyBytes,
-    List<int>? nonceBytes,
   }) async {
-    final nonce = nonceBytes ?? generateRandomBytes(12);
+    final nonce = generateRandomBytes(12);
     final secretBox = await _aesGcm.encrypt(
       data,
       secretKey: SecretKey(keyBytes),
@@ -69,16 +72,9 @@ class CryptoService {
     final nonce = base64Decode(encryptedPayload['nonce'] as String);
     final macBytes = base64Decode(encryptedPayload['mac'] as String);
 
-    final secretBox = SecretBox(
-      cipherText,
-      nonce: nonce,
-      mac: Mac(macBytes),
-    );
+    final secretBox = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
 
-    return await _aesGcm.decrypt(
-      secretBox,
-      secretKey: SecretKey(keyBytes),
-    );
+    return await _aesGcm.decrypt(secretBox, secretKey: SecretKey(keyBytes));
   }
 
   /// Encrypt string payload (e.g. Vault JSON data)
@@ -121,10 +117,12 @@ class CryptoService {
     );
   }
 
-  /// Generate a 24-word or 64-character hex Emergency Recovery Key
+  /// Generate a 64-character hex Emergency Recovery Key
   String generateEmergencyRecoveryKey() {
     final bytes = generateRandomBytes(32);
-    final hexChars = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    final hexChars = bytes
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
     final blocks = <String>[];
     for (int i = 0; i < 64; i += 8) {
       blocks.add(hexChars.substring(i, i + 8).toUpperCase());

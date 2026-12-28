@@ -1,0 +1,141 @@
+name: Vault builds
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*-beta.*']
+
+permissions:
+  contents: read
+env:
+  FLUTTER_VERSION: '3.47.7'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - id: meta
+        run: |
+          version=$(sed -nE 's/^version: ([0-9A-Za-z.-]+)\+.*/\1/p' pubspec.yaml)
+          test -n "$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub --reporter expanded
+
+  windows:
+    needs: check
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release --no-pub
+      - run: ./tool/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: build/dist/*
+          if-no-files-found: error
+
+  android:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build apk --release --no-pub --target-platform android-arm64
+      - run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$APK" > permissions.txt
+          if grep -q android.permission.INTERNET permissions.txt; then exit 1; fi
+          unzip -t "$APK" lib/arm64-v8a/libapp.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  prerelease:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, android, windows]
+    runs-on: ubuntu-latest
+    environment: prerelease
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: android
+      - name: Sign and verify the approved Android certificate
+        env:
+          KEYSTORE: ${{ secrets.AEGIS_KEYSTORE_BASE64 }}
+          ALIAS: ${{ secrets.AEGIS_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.AEGIS_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.AEGIS_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.AEGIS_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE:?Missing release keystore}" "${CERT_SHA256:?Missing trusted certificate digest}"
+          ks="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$ks"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          out="dist/AegisVault-$GITHUB_REF_NAME-android-arm64.apk"
+          "$tools/zipalign" -P 16 -f 4 android/app-release.apk android/aligned.apk
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$out" android/aligned.apk
+          "$tools/apksigner" verify --verbose --print-certs "$out" > cert.txt
+          actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' cert.txt)
+          test "$actual" = "$CERT_SHA256"
+      - name: Publish beta assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          shopt -s nullglob
+          assets=(*.apk *.zip *.exe)
+          test -f "AegisVault-$GITHUB_REF_NAME-windows-x64.zip"
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --generate-notes \
+            --notes "Evaluation build. Use synthetic data. Windows binaries are unsigned. Physical device and upgrade testing is incomplete." \
+            "${assets[@]}" SHA256SUMS.txt

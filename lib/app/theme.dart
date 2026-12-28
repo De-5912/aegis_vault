@@ -1,199 +1,99 @@
 import 'package:flutter/material.dart';
-import 'tokens.dart';
 
-class AegisTheme {
-  static const Color primaryCyan = ObsidianTokens.imperialViolet;
-  static const Color secondaryTeal = ObsidianTokens.royalViolet;
-  static const Color accentEmerald = ObsidianTokens.emeraldSuccess;
-  static const Color warningAmber = ObsidianTokens.amberWarning;
-  static const Color dangerRose = ObsidianTokens.crimsonError;
-
-  // Dark palette
-  static const Color darkBackground = ObsidianTokens.obsidian;
-  static const Color darkSurface = ObsidianTokens.midnight;
-  static const Color darkCard = ObsidianTokens.graphite;
-  static const Color darkBorder = ObsidianTokens.slateBorder;
-
-  // Light palette
-  static const Color lightBackground = Color(0xFFF8FAFC);
-  static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightCard = Color(0xFFF1F5F9);
-  static const Color lightBorder = Color(0xFFE2E8F0);
-
-  static ThemeData darkTheme() {
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: darkBackground,
-      colorScheme: const ColorScheme.dark(
-        primary: ObsidianTokens.imperialViolet,
-        secondary: ObsidianTokens.royalViolet,
-        tertiary: ObsidianTokens.antiqueGold,
-        surface: darkSurface,
-        error: dangerRose,
-        onPrimary: Colors.white,
-        onSurface: ObsidianTokens.platinum,
+const ink = Color(0xff162f30),
+    pine = Color(0xff006555),
+    paper = Color(0xfff6f6f0),
+    muted = Color(0xff526663),
+    brass = Color(0xff94600b),
+    mint = Color(0xffd6eee5),
+    rule = Color(0xffd5ded8),
+    danger = Color(0xffa03229);
+const heading = TextStyle(
+  fontSize: 25,
+  fontWeight: FontWeight.w700,
+  color: ink,
+  letterSpacing: -.65,
+);
+const caption = TextStyle(
+  color: muted,
+  fontWeight: FontWeight.w500,
+  fontSize: 13,
+);
+const eyebrow = TextStyle(
+  color: pine,
+  fontWeight: FontWeight.w700,
+  fontSize: 12,
+  letterSpacing: 1.4,
+);
+const shape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.all(Radius.circular(9)),
+);
+ThemeData vaultTheme() {
+  final colors = ColorScheme.fromSeed(seedColor: pine).copyWith(
+    primary: pine,
+    onPrimary: Colors.white,
+    secondary: pine,
+    secondaryContainer: mint,
+    onSecondaryContainer: ink,
+    surface: Colors.white,
+    onSurface: ink,
+    onSurfaceVariant: muted,
+    error: danger,
+    outlineVariant: rule,
+  );
+  const edge = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(9)),
+    borderSide: BorderSide(color: Color(0xff95a7a0)),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: colors,
+    scaffoldBackgroundColor: paper,
+    focusColor: pine.withValues(alpha: .18),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: paper,
+      foregroundColor: ink,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      titleTextStyle: TextStyle(
+        fontFamily: 'Roboto',
+        fontSize: 19,
+        fontWeight: FontWeight.bold,
+        color: ink,
       ),
-      cardTheme: CardThemeData(
-        color: darkCard,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          side: const BorderSide(color: darkBorder, width: 1),
-        ),
+    ),
+    dividerTheme: const DividerThemeData(color: rule, space: 1),
+    snackBarTheme: const SnackBarThemeData(
+      backgroundColor: ink,
+      behavior: SnackBarBehavior.floating,
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        shape: shape,
+        minimumSize: const Size(48, 48),
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: darkBackground,
-        elevation: 0,
-        centerTitle: false,
-        iconTheme: IconThemeData(color: ObsidianTokens.platinum),
-        titleTextStyle: TextStyle(
-          color: ObsidianTokens.platinum,
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.5,
-        ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: shape,
+        minimumSize: const Size(48, 48),
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: darkSurface,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: darkBorder),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: darkBorder),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: ObsidianTokens.imperialViolet, width: 1.5),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: dangerRose),
-        ),
-        hintStyle: const TextStyle(color: ObsidianTokens.mutedSilver),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: Colors.white,
+      border: edge,
+      enabledBorder: edge,
+      focusedBorder: edge.copyWith(
+        borderSide: const BorderSide(color: pine, width: 2),
       ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: ObsidianTokens.imperialViolet,
-          foregroundColor: Colors.white,
-          elevation: 2,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 0.5),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: ObsidianTokens.imperialViolet,
-          side: const BorderSide(color: ObsidianTokens.imperialViolet, width: 1.5),
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 0.5),
-        ),
-      ),
-      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: darkSurface,
-        selectedItemColor: ObsidianTokens.imperialViolet,
-        unselectedItemColor: ObsidianTokens.mutedSilver,
-        type: BottomNavigationBarType.fixed,
-        elevation: 8,
-      ),
-    );
-  }
-
-  static ThemeData lightTheme() {
-    return ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      scaffoldBackgroundColor: lightBackground,
-      colorScheme: const ColorScheme.light(
-        primary: ObsidianTokens.imperialViolet,
-        secondary: ObsidianTokens.royalViolet,
-        tertiary: ObsidianTokens.antiqueGold,
-        surface: lightSurface,
-        error: dangerRose,
-        onPrimary: Colors.white,
-        onSurface: Color(0xFF0F172A),
-      ),
-      cardTheme: CardThemeData(
-        color: lightCard,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          side: const BorderSide(color: lightBorder, width: 1),
-        ),
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: lightBackground,
-        elevation: 0,
-        centerTitle: false,
-        iconTheme: IconThemeData(color: Color(0xFF0F172A)),
-        titleTextStyle: TextStyle(
-          color: Color(0xFF0F172A),
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: lightSurface,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: lightBorder),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: lightBorder),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: ObsidianTokens.imperialViolet, width: 1.5),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          borderSide: const BorderSide(color: dangerRose),
-        ),
-        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: ObsidianTokens.imperialViolet,
-          foregroundColor: Colors.white,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: ObsidianTokens.imperialViolet,
-          side: const BorderSide(color: ObsidianTokens.imperialViolet, width: 1.5),
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-          ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-      ),
-      bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: lightSurface,
-        selectedItemColor: ObsidianTokens.imperialViolet,
-        unselectedItemColor: Color(0xFF94A3B8),
-        type: BottomNavigationBarType.fixed,
-        elevation: 8,
-      ),
-    );
-  }
+      errorMaxLines: 3,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 16),
+    ),
+    navigationBarTheme: const NavigationBarThemeData(
+      backgroundColor: Colors.white,
+      indicatorColor: mint,
+      height: 70,
+    ),
+  );
 }

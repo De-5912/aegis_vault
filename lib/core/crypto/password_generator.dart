@@ -46,17 +46,94 @@ class PasswordGenerator {
   static const String _ambiguous = 'l1Io0O';
 
   static final List<String> _dicewareWords = [
-    'aegis', 'vault', 'cipher', 'crypto', 'shield', 'fortress', 'matrix', 'anchor',
-    'beacon', 'boulder', 'bridge', 'castle', 'cobalt', 'crystal', 'dragon', 'falcon',
-    'glacier', 'granite', 'harbor', 'island', 'jupiter', 'knight', 'legend', 'meteor',
-    'nebula', 'obsidian', 'ocean', 'oracle', 'panther', 'phantom', 'phoenix', 'pyramid',
-    'quantum', 'runner', 'shadow', 'silver', 'solstice', 'spectre', 'summit', 'titan',
-    'trident', 'tundra', 'valiant', 'vanguard', 'vector', 'velocity', 'vortex', 'zenith',
-    'alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel',
-    'india', 'juliet', 'kilo', 'lima', 'mike', 'november', 'oscar', 'papa',
-    'quebec', 'romeo', 'sierra', 'tango', 'uniform', 'victor', 'whiskey', 'xray',
-    'yankee', 'zulu', 'aspen', 'breeze', 'canyon', 'dune', 'ember', 'forest',
-    'grove', 'haven', 'horizon', 'lagoon', 'meadow', 'oasis', 'pine', 'river',
+    'aegis',
+    'vault',
+    'cipher',
+    'crypto',
+    'shield',
+    'fortress',
+    'matrix',
+    'anchor',
+    'beacon',
+    'boulder',
+    'bridge',
+    'castle',
+    'cobalt',
+    'crystal',
+    'dragon',
+    'falcon',
+    'glacier',
+    'granite',
+    'harbor',
+    'island',
+    'jupiter',
+    'knight',
+    'legend',
+    'meteor',
+    'nebula',
+    'obsidian',
+    'ocean',
+    'oracle',
+    'panther',
+    'phantom',
+    'phoenix',
+    'pyramid',
+    'quantum',
+    'runner',
+    'shadow',
+    'silver',
+    'solstice',
+    'spectre',
+    'summit',
+    'titan',
+    'trident',
+    'tundra',
+    'valiant',
+    'vanguard',
+    'vector',
+    'velocity',
+    'vortex',
+    'zenith',
+    'alpha',
+    'bravo',
+    'charlie',
+    'delta',
+    'echo',
+    'foxtrot',
+    'golf',
+    'hotel',
+    'india',
+    'juliet',
+    'kilo',
+    'lima',
+    'mike',
+    'november',
+    'oscar',
+    'papa',
+    'quebec',
+    'romeo',
+    'sierra',
+    'tango',
+    'uniform',
+    'victor',
+    'whiskey',
+    'xray',
+    'yankee',
+    'zulu',
+    'aspen',
+    'breeze',
+    'canyon',
+    'dune',
+    'ember',
+    'forest',
+    'grove',
+    'haven',
+    'horizon',
+    'lagoon',
+    'meadow',
+    'oasis',
+    'pine',
+    'river',
   ];
 
   static String generatePassword(PasswordGeneratorOptions options) {
@@ -67,18 +144,14 @@ class PasswordGenerator {
     if (options.includeDigits) pool += _digits;
     if (options.includeSymbols) pool += _symbols;
 
-    if (pool.isEmpty) {
-      pool = _lowercase;
+    if (pool.isEmpty || options.length < 8 || options.length > 256) {
+      throw ArgumentError('Choose a character group and 8–256 characters');
     }
 
     if (options.excludeAmbiguous) {
       for (final char in _ambiguous.split('')) {
         pool = pool.replaceAll(char, '');
       }
-    }
-
-    if (pool.isEmpty) {
-      pool = _lowercase;
     }
 
     final passwordChars = <String>[];
@@ -114,7 +187,13 @@ class PasswordGenerator {
     return passwordChars.take(options.length).join('');
   }
 
-  static String generatePassphrase({int wordCount = 4, String separator = '-'}) {
+  static double phraseBits(int count) =>
+      count * log(_dicewareWords.length) / ln2;
+
+  static String generatePassphrase({
+    int wordCount = 14,
+    String separator = '-',
+  }) {
     final words = <String>[];
     for (int i = 0; i < wordCount; i++) {
       words.add(_dicewareWords[_random.nextInt(_dicewareWords.length)]);

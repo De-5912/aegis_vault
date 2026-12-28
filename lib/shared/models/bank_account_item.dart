@@ -29,8 +29,8 @@ class BankAccountItem {
     this.notes = '',
     DateTime? updatedAt,
     this.isFavorite = false,
-  })  : accountType = _normalizeAccountType(accountType),
-        updatedAt = updatedAt ?? DateTime.now();
+  }) : accountType = _normalizeAccountType(accountType),
+       updatedAt = updatedAt ?? DateTime.now();
 
   static String _normalizeAccountType(String raw) {
     final clean = raw.trim().toLowerCase();
@@ -54,23 +54,24 @@ class BankAccountItem {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'bankName': bankName,
-        'accountHolderName': accountHolderName,
-        'accountNumber': accountNumber,
-        'ifsc': ifsc,
-        'branch': branch,
-        'accountType': accountType,
-        'customerId': customerId,
-        'netBankingUserId': netBankingUserId,
-        'netBankingPassword': netBankingPassword,
-        if (linkedCredentialId != null) 'linkedCredentialId': linkedCredentialId,
-        'notes': notes,
-        'updatedAt': updatedAt.toIso8601String(),
-        'isFavorite': isFavorite,
-      };
+    'id': id,
+    'bankName': bankName,
+    'accountHolderName': accountHolderName,
+    'accountNumber': accountNumber,
+    'ifsc': ifsc,
+    'branch': branch,
+    'accountType': accountType,
+    'customerId': customerId,
+    'netBankingUserId': netBankingUserId,
+    'netBankingPassword': netBankingPassword,
+    if (linkedCredentialId != null) 'linkedCredentialId': linkedCredentialId,
+    'notes': notes,
+    'updatedAt': updatedAt.toIso8601String(),
+    'isFavorite': isFavorite,
+  };
 
-  factory BankAccountItem.fromJson(Map<String, dynamic> json) => BankAccountItem(
+  factory BankAccountItem.fromJson(Map<String, dynamic> json) =>
+      BankAccountItem(
         id: json['id'] as String,
         bankName: json['bankName'] as String? ?? '',
         accountHolderName: json['accountHolderName'] as String? ?? '',

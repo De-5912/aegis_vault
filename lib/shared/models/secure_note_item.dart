@@ -18,26 +18,26 @@ class SecureNoteItem {
   }) : updatedAt = updatedAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'content': content,
-        'category': category,
-        'requiresExtraAuth': requiresExtraAuth,
-        'updatedAt': updatedAt.toIso8601String(),
-        'isFavorite': isFavorite,
-      };
+    'id': id,
+    'title': title,
+    'content': content,
+    'category': category,
+    'requiresExtraAuth': requiresExtraAuth,
+    'updatedAt': updatedAt.toIso8601String(),
+    'isFavorite': isFavorite,
+  };
 
   factory SecureNoteItem.fromJson(Map<String, dynamic> json) => SecureNoteItem(
-        id: json['id'] as String,
-        title: json['title'] as String? ?? '',
-        content: json['content'] as String? ?? '',
-        category: json['category'] as String? ?? 'General',
-        requiresExtraAuth: json['requiresExtraAuth'] as bool? ?? false,
-        updatedAt: json['updatedAt'] != null
-            ? DateTime.tryParse(json['updatedAt'] as String) ?? DateTime.now()
-            : DateTime.now(),
-        isFavorite: json['isFavorite'] as bool? ?? false,
-      );
+    id: json['id'] as String,
+    title: json['title'] as String? ?? '',
+    content: json['content'] as String? ?? '',
+    category: json['category'] as String? ?? 'General',
+    requiresExtraAuth: json['requiresExtraAuth'] as bool? ?? false,
+    updatedAt: json['updatedAt'] != null
+        ? DateTime.tryParse(json['updatedAt'] as String) ?? DateTime.now()
+        : DateTime.now(),
+    isFavorite: json['isFavorite'] as bool? ?? false,
+  );
 
   SecureNoteItem copyWith({
     String? id,

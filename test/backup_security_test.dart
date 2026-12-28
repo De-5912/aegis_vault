@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aegis_vault/core/crypto/crypto_service.dart';
 import 'package:aegis_vault/core/crypto/vault_envelope.dart';
@@ -19,15 +20,27 @@ void main() {
         salt: masterSalt,
       );
 
-      final wrappedMaster = await crypto.wrapKey(vek: vek, wrappingKey: masterKey);
+      final wrappedMaster = await crypto.wrapKey(
+        vek: vek,
+        wrappingKey: masterKey,
+      );
 
       final recKey = crypto.generateEmergencyRecoveryKey();
       final recSalt = crypto.generateRandomBytes(16);
-      final recKeyBytes = await crypto.deriveKeyArgon2id(passphrase: recKey, salt: recSalt);
-      final wrappedRec = await crypto.wrapKey(vek: vek, wrappingKey: recKeyBytes);
+      final recKeyBytes = await crypto.deriveKeyArgon2id(
+        passphrase: recKey,
+        salt: recSalt,
+      );
+      final wrappedRec = await crypto.wrapKey(
+        vek: vek,
+        wrappingKey: recKeyBytes,
+      );
       wrappedRec['salt'] = base64Encode(recSalt);
 
-      final payloadMap = await crypto.encryptString(text: '{"credentials":[]}', keyBytes: vek);
+      final payloadMap = await crypto.encryptString(
+        text: '{"credentials":[]}',
+        keyBytes: vek,
+      );
 
       final envelope = VaultEnvelope(
         version: 1,
@@ -55,18 +68,32 @@ void main() {
 
       // Decrypt using Master Passphrase on new device
       final newDevSalt = base64Decode(importedEnvelope.kdf['salt'] as String);
-      final newDevMasterKey = await crypto.deriveKeyArgon2id(passphrase: masterPassphrase, salt: newDevSalt);
-      final restoredVekMaster = await crypto.unwrapKey(wrappedPayload: importedEnvelope.wrappedVekMaster, wrappingKey: newDevMasterKey);
+      final newDevMasterKey = await crypto.deriveKeyArgon2id(
+        passphrase: masterPassphrase,
+        salt: newDevSalt,
+      );
+      final restoredVekMaster = await crypto.unwrapKey(
+        wrappedPayload: importedEnvelope.wrappedVekMaster,
+        wrappingKey: newDevMasterKey,
+      );
       expect(restoredVekMaster, equals(vek));
 
       // Decrypt using Recovery Key on new device
-      final newDevRecSalt = base64Decode(importedEnvelope.wrappedVekRecovery!['salt'] as String);
-      final newDevRecKeyBytes = await crypto.deriveKeyArgon2id(passphrase: recKey, salt: newDevRecSalt);
-      final restoredVekRec = await crypto.unwrapKey(wrappedPayload: importedEnvelope.wrappedVekRecovery!, wrappingKey: newDevRecKeyBytes);
+      final newDevRecSalt = base64Decode(
+        importedEnvelope.wrappedVekRecovery!['salt'] as String,
+      );
+      final newDevRecKeyBytes = await crypto.deriveKeyArgon2id(
+        passphrase: recKey,
+        salt: newDevRecSalt,
+      );
+      final restoredVekRec = await crypto.unwrapKey(
+        wrappedPayload: importedEnvelope.wrappedVekRecovery!,
+        wrappingKey: newDevRecKeyBytes,
+      );
       expect(restoredVekRec, equals(vek));
     });
 
-    test('Tampered Backup Header or Payload Rejection', () async {
+    test('Parser rejects a wrong backup header', () async {
       final envelope = VaultEnvelope(
         version: 1,
         magic: 'INVALID_MAGIC',
@@ -77,7 +104,10 @@ void main() {
         updatedIso: '',
       );
 
-      expect(envelope.magic, isNot(equals(VaultEnvelope.currentMagic)));
+      expect(
+        () => VaultEnvelope.deserialize(envelope.serialize()),
+        throwsFormatException,
+      );
     });
   });
 }

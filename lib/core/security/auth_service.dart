@@ -1,628 +1,531 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
+
 import 'package:flutter/foundation.dart';
-import 'package:local_auth/local_auth.dart';
+
 import '../crypto/crypto_service.dart';
 import '../crypto/vault_envelope.dart';
 import '../storage/secure_storage_service.dart';
 import '../storage/local_storage_service.dart';
 import '../storage/backup_service.dart';
+import '../utilities/clipboard_service.dart';
 import '../../shared/models/vault_data.dart';
 
-enum AuthStage { deviceAuth, aegisPin, unlocked }
+enum Access { pin, master, emergency }
+
+void _clear(List<int> bytes) => bytes.fillRange(0, bytes.length, 0);
+
+Future<VaultData> _decode(Map<String, dynamic> payload, List<int> key) =>
+    Isolate.run(() async {
+      return VaultData.deserialize(
+        await CryptoService().decryptString(
+          encryptedPayload: payload,
+          keyBytes: key,
+        ),
+      );
+    });
+Future<Map<String, String>> _encode(VaultData data, List<int> key) =>
+    Isolate.run(() async {
+      return CryptoService().encryptString(
+        text: data.serialize(),
+        keyBytes: key,
+      );
+    });
 
 class AuthService extends ChangeNotifier {
-  final CryptoService _crypto = CryptoService();
-  final SecureStorageService _secureStorage = SecureStorageService();
-  final LocalStorageService _localStorage = LocalStorageService();
-  final BackupService _backupService = BackupService();
-  final LocalAuthentication _localAuth = LocalAuthentication();
+  AuthService({
+    LocalStorageService? storage,
+    SecureStorageService? secure,
+    DeviceAccess? device,
+    CryptoService? crypto,
+  }) : _local = storage ?? LocalStorageService(),
+       _secure = secure ?? SecureStorageService(),
+       _device = device ?? DeviceAccess(),
+       _crypto = crypto ?? CryptoService();
 
-  bool _isInitialized = false;
-  bool _isVaultCreated = false;
-  bool _isUnlocked = false;
+  final LocalStorageService _local;
+  final SecureStorageService _secure;
+  final DeviceAccess _device;
+  final CryptoService _crypto;
 
+  bool isInitialized = false,
+      isVaultCreated = false,
+      biometricAvailable = false,
+      biometricEnabled = false,
+      legacy = false,
+      startupError = false,
+      cleanupWarning = false;
+  int lockTimeoutMinutes = 5;
+  int _epoch = 0;
+  int get epoch => _epoch;
   List<int>? _vek;
-  VaultData? _vaultData;
-  VaultEnvelope? _currentEnvelope;
-
-  // 2-Stage MFA State
-  bool _stage1DeviceAuthPassed = false;
-  String? _stage1BiometricSecret;
-
-  int _failedPinAttempts = 0;
-  DateTime? _lockoutUntil;
-  bool _biometricAvailable = false;
-  bool _biometricEnabled = false;
-  int _lockTimeoutMinutes = 5;
-
-  bool get isInitialized => _isInitialized;
-  bool get isVaultCreated => _isVaultCreated;
-  bool get isUnlocked => _isUnlocked;
-  bool get stage1DeviceAuthPassed => _stage1DeviceAuthPassed;
-  VaultData? get vaultData => _vaultData;
-  VaultEnvelope? get currentEnvelope => _currentEnvelope;
-  int get failedPinAttempts => _failedPinAttempts;
-  bool get isLockedOut => _lockoutUntil != null && DateTime.now().isBefore(_lockoutUntil!);
-  int get lockoutSecondsRemaining => isLockedOut
-      ? _lockoutUntil!.difference(DateTime.now()).inSeconds
-      : 0;
-  bool get biometricAvailable => _biometricAvailable;
-  bool get biometricEnabled => _biometricEnabled;
-  int get lockTimeoutMinutes => _lockTimeoutMinutes;
-
-  Future<void> init() async {
-    _isVaultCreated = await _localStorage.hasVaultFile();
-    _biometricAvailable = await _localAuth.canCheckBiometrics || await _localAuth.isDeviceSupported();
-    _biometricEnabled = await _secureStorage.isBiometricsEnabled();
-    _lockTimeoutMinutes = await _secureStorage.getLockTimeoutMinutes();
-    _isInitialized = true;
+  VaultData? _data;
+  VaultEnvelope? _current;
+  VaultEnvelope? pendingImport;
+  VaultEnvelope? _damaged;
+  bool unreadable = false;
+  void selectImport(VaultEnvelope? file) {
+    pendingImport = file;
     notifyListeners();
   }
 
-  /// Create a brand new vault
-  Future<String> createVault({
+  String? _emergency;
+  String? get emergency => _emergency;
+  VaultData? get vaultData => _data;
+  bool get isUnlocked => _vek != null;
+  bool get hasRecovery => _current?.wrappedVekRecovery != null;
+  int _attempts = 0;
+  DateTime? _retry;
+  int get waitSeconds => _retry == null
+      ? 0
+      : (_retry!.difference(DateTime.now()).inMilliseconds / 1000).ceil().clamp(
+          0,
+          30,
+        );
+  Future<void> _tail = Future.value();
+
+  Future<void> init() async {
+    try {
+      isVaultCreated = await _local.hasVaultFile();
+      startupError = false;
+    } catch (_) {
+      startupError = true;
+    }
+    try {
+      biometricAvailable = await _device.available();
+    } catch (_) {
+      biometricAvailable = false;
+    }
+    if (isVaultCreated) {
+      try {
+        final env = await _local.loadEnvelope();
+        legacy = env?.localSlot == null;
+        try {
+          biometricEnabled =
+              (await _secure.profile(env?.localSlot))?['device'] == true;
+        } catch (_) {
+          /* Portable recovery remains available. */
+        }
+      } on FormatException {
+        unreadable = true;
+      } catch (_) {
+        startupError = true;
+      }
+    }
+    try {
+      final n = int.tryParse(await _secure.read('lock_timeout_minutes') ?? '');
+      if (n != null && n >= 1 && n <= 60) lockTimeoutMinutes = n;
+    } catch (_) {
+      /* Keep independent recovery available. */
+    }
+    isInitialized = true;
+    notifyListeners();
+  }
+
+  void _check(int token) {
+    if (token != _epoch) throw StateError('Session ended');
+  }
+
+  Future<T> _serial<T>(Future<T> Function(int) action) {
+    final token = _epoch;
+    final job = _tail.then((_) {
+      _check(token);
+      return action(token);
+    });
+    _tail = job.then<void>((_) {}, onError: (Object _) {});
+    return job;
+  }
+
+  void _reset() {
+    _epoch++;
+    if (_vek != null) _clear(_vek!);
+    _vek = null;
+    _data = null;
+    _current = null;
+    _emergency = null;
+    unawaited(ClipboardService.clear());
+  }
+
+  void lockVault() {
+    _reset();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _reset();
+    super.dispose();
+  }
+
+  void _publish(
+    int token,
+    VaultEnvelope env,
+    List<int> key,
+    VaultData data, {
+    String? emergency,
+  }) {
+    _check(token);
+    _reset();
+    unreadable = false;
+    _damaged = null;
+    _current = env;
+    _vek = Uint8List.fromList(key);
+    _data = data;
+    legacy = env.localSlot == null;
+    _attempts = 0;
+    _retry = null;
+    _emergency = emergency;
+    isVaultCreated = true;
+    notifyListeners();
+  }
+
+  void dismissEmergency() {
+    _emergency = null;
+    notifyListeners();
+  }
+
+  Future<Map<String, String>> _wrap(String phrase, List<int> key) async {
+    final salt = _crypto.generateRandomBytes(16);
+    final derived = await _crypto.deriveKeyArgon2id(
+      passphrase: phrase,
+      salt: salt,
+    );
+    try {
+      final box = await _crypto.wrapKey(vek: key, wrappingKey: derived);
+      box['salt'] = base64Encode(salt);
+      return box;
+    } finally {
+      _clear(derived);
+    }
+  }
+
+  Future<List<int>> _unwrap(
+    Map<String, dynamic> box,
+    String phrase,
+    String salt,
+  ) async {
+    final derived = await _crypto.deriveKeyArgon2id(
+      passphrase: phrase,
+      salt: base64Decode(salt),
+    );
+    try {
+      return Uint8List.fromList(
+        await _crypto.unwrapKey(wrappedPayload: box, wrappingKey: derived),
+      );
+    } finally {
+      _clear(derived);
+    }
+  }
+
+  Future<List<int>> _portable(
+    VaultEnvelope env,
+    String text,
+    Access access,
+  ) async {
+    env.validate();
+    if (access == Access.master) {
+      return _unwrap(env.wrappedVekMaster, text, env.kdf['salt']);
+    }
+    final box = env.wrappedVekRecovery;
+    if (access != Access.emergency || box == null) {
+      throw StateError('Use a recovery method');
+    }
+    return _unwrap(box, text.trim().toUpperCase(), box['salt']);
+  }
+
+  Future<List<int>> _pin(String? slot, String pin, int token) async {
+    if (waitSeconds > 0) throw StateError('Please wait');
+    final profile = await _secure.profile(slot);
+    if (profile == null) {
+      throw StateError('Reset local access with the master passphrase');
+    }
+    String phrase = pin;
+    if (profile['device'] == true) {
+      _check(token);
+      String secret;
+      if (slot == null) {
+        await _device.prompt();
+        secret = (await _secure.read('biometric_local_secret'))!;
+      } else {
+        secret = await _device.open(slot, profile['sealed']);
+      }
+      if (base64Decode(secret).length != 32) {
+        throw StateError('Device secret missing');
+      }
+      phrase = '$secret:$pin';
+    }
+    _check(token);
+    try {
+      return await _unwrap(profile['wrap'], phrase, profile['salt']);
+    } catch (_) {
+      if (++_attempts >= 5) {
+        _retry = DateTime.now().add(const Duration(seconds: 30));
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> unlock(Access access, String text) => _serial((token) async {
+    if (isUnlocked) throw StateError('Already open');
+    final env = (await _local.loadEnvelope())!;
+    final key = access == Access.pin
+        ? await _pin(env.localSlot, text, token)
+        : await _portable(env, text, access);
+    try {
+      late VaultData data;
+      try {
+        data = await _decode(env.encryptedPayload, key);
+      } catch (_) {
+        _check(token);
+        _damaged = env;
+        unreadable = true;
+        notifyListeners();
+        rethrow;
+      }
+      try {
+        biometricEnabled =
+            (await _secure.profile(env.localSlot))?['device'] == true;
+      } catch (_) {
+        biometricEnabled = false;
+      }
+      _publish(token, env, key, data);
+    } finally {
+      _clear(key);
+    }
+  });
+
+  Future<void> _verify(int token, String value, Access access) async {
+    final env = _current!;
+    final key = access == Access.pin
+        ? await _pin(env.localSlot, value, token)
+        : await _portable(env, value, access);
+    try {
+      _check(token);
+      if (!listEquals(key, _vek)) throw StateError('Wrong vault');
+    } finally {
+      _clear(key);
+    }
+  }
+
+  Future<void> verify(String value, Access access) =>
+      _serial((token) => _verify(token, value, access));
+
+  Future<void> _retire(String? slot) async {
+    try {
+      await _secure.retire(slot);
+      if (slot != null) await _device.remove(slot);
+    } catch (_) {
+      cleanupWarning = true;
+    }
+  }
+
+  // The envelope is the commit point. Only activate a profile after a
+  // fresh secure-store read and the actual PIN/device unwrap both succeed.
+  Future<VaultEnvelope> _install(
+    int token,
+    VaultEnvelope env,
+    List<int> key,
+    String pin,
+    bool device, {
+    bool recovery = false,
+  }) async {
+    if (!RegExp(r'^\d{6,12}$').hasMatch(pin)) {
+      throw const FormatException('Invalid PIN');
+    }
+    if (device && !biometricAvailable) throw StateError('Device unavailable');
+    final old = _current ?? _damaged;
+    final slot = _crypto
+        .generateRandomBytes(16)
+        .map((n) => n.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final next = env.withSlot(slot);
+    final profile = <String, dynamic>{'version': 2, 'device': device};
+    _check(token);
+    try {
+      var phrase = pin;
+      if (device) {
+        final secret = Uint8List.fromList(_crypto.generateRandomBytes(32));
+        try {
+          profile['sealed'] = await _device.seal(slot, secret);
+          phrase = '${base64Encode(secret)}:$pin';
+        } finally {
+          _clear(secret);
+        }
+      }
+      final box = await _wrap(phrase, key);
+      profile['wrap'] = box;
+      profile['salt'] = box['salt'];
+      _check(token);
+      await _secure.write('profile_$slot', jsonEncode(profile));
+      final proof = await _pin(slot, pin, token);
+      try {
+        if (!listEquals(proof, key)) throw StateError('Verification failed');
+      } finally {
+        _clear(proof);
+      }
+      _check(token);
+      await _local.saveEnvelope(
+        next,
+        expected: old,
+        creating: !isVaultCreated,
+        recovering: recovery,
+        requireDamaged: recovery && old == null && unreadable,
+        beforeCommit: () => _check(token),
+      );
+    } catch (_) {
+      await _retire(slot);
+      rethrow;
+    }
+    isVaultCreated = true;
+    biometricEnabled = device;
+    legacy = false;
+    if (old != null) {
+      await _retire(old.localSlot);
+    } else if (recovery && !unreadable) {
+      await _retire(env.localSlot);
+    } else if (recovery) {
+      cleanupWarning = true;
+    }
+    if (token != _epoch) notifyListeners();
+    _attempts = 0;
+    _retry = null;
+    return next;
+  }
+
+  Future<void> createVault({
     required String masterPassphrase,
     required String pin,
     required bool enableBiometrics,
-  }) async {
-    // 1. Generate 32-byte Vault Encryption Key (VEK)
-    final vek = _crypto.generateRandomBytes(32);
-
-    // 2. Derive Master Key using Argon2id
-    final masterSalt = _crypto.generateRandomBytes(16);
-    final masterKey = await _crypto.deriveKeyArgon2id(
-      passphrase: masterPassphrase,
-      salt: masterSalt,
-    );
-
-    // 3. Wrap VEK with Master Key
-    final wrappedVekMaster = await _crypto.wrapKey(
-      vek: vek,
-      wrappingKey: masterKey,
-    );
-
-    // Generate Common PIN Salt/Hash for verification
-    final pinSalt = _crypto.generateRandomBytes(16);
-    final pinHashBytes = await _crypto.deriveKeyArgon2id(
-      passphrase: pin,
-      salt: pinSalt,
-      iterations: 1,
-    );
-    await _secureStorage.savePinData(
-      pinHash: base64Encode(pinHashBytes),
-      pinSalt: base64Encode(pinSalt),
-    );
-
-    // Security Migration Phase 2: Do NOT store PIN-only bypass if biometrics enabled
-    if (enableBiometrics) {
-      final biometricSecretBytes = _crypto.generateRandomBytes(32);
-      final biometricSecretStr = base64Encode(biometricSecretBytes);
-      final mfaSalt = _crypto.generateRandomBytes(16);
-      final mfaKey = await _crypto.deriveKeyArgon2id(
-        passphrase: '$biometricSecretStr:$pin',
-        salt: mfaSalt,
-      );
-      final wrappedVekBiometric = await _crypto.wrapKey(
-        vek: vek,
-        wrappingKey: mfaKey,
-      );
-      wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
-
-      await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
-      await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
-      await _secureStorage.deleteWrappedVekLocal();
-    } else {
-      final pinKey = await _crypto.deriveKeyArgon2id(
-        passphrase: pin,
-        salt: pinSalt,
-      );
-      final wrappedVekLocal = await _crypto.wrapKey(
-        vek: vek,
-        wrappingKey: pinKey,
-      );
-      await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
-      await _secureStorage.deleteWrappedVekBiometric();
-      await _secureStorage.deleteBiometricLocalSecret();
+  }) => _serial((token) async {
+    if (isVaultCreated || masterPassphrase.trim().length < 14) {
+      throw StateError('Cannot create vault');
     }
+    final key = _crypto.generateRandomBytes(32);
+    try {
+      final master = await _wrap(masterPassphrase, key);
+      final salt = master.remove('salt')!;
+      final emergency = _crypto.generateEmergencyRecoveryKey();
+      final recovery = await _wrap(emergency, key);
+      final now = DateTime.now().toUtc().toIso8601String();
+      final data = VaultData();
+      final env = VaultEnvelope(
+        version: 1,
+        magic: VaultEnvelope.currentMagic,
+        kdf: {
+          'algorithm': 'Argon2id',
+          'salt': salt,
+          'memoryKb': 65536,
+          'iterations': 3,
+          'parallelism': 1,
+        },
+        wrappedVekMaster: master,
+        wrappedVekRecovery: recovery,
+        encryptedPayload: await _encode(data, key),
+        createdIso: now,
+        updatedIso: now,
+      );
+      final installed = await _install(token, env, key, pin, enableBiometrics);
+      _publish(token, installed, key, data, emergency: emergency);
+    } finally {
+      _clear(key);
+    }
+  });
 
-    // 7. Generate Emergency Recovery Key
-    final recoveryKey = _crypto.generateEmergencyRecoveryKey();
-    final recoverySalt = _crypto.generateRandomBytes(16);
-    final recoveryKeyBytes = await _crypto.deriveKeyArgon2id(
-      passphrase: recoveryKey,
-      salt: recoverySalt,
-    );
-
-    final wrappedVekRecovery = await _crypto.wrapKey(
-      vek: vek,
-      wrappingKey: recoveryKeyBytes,
-    );
-    wrappedVekRecovery['salt'] = base64Encode(recoverySalt);
-
-    await _secureStorage.setBiometricsEnabled(enableBiometrics);
-    _biometricEnabled = enableBiometrics;
-
-    // 9. Create empty initial VaultData and encrypt
-    final initialVault = VaultData();
-    final encryptedPayload = await _crypto.encryptString(
-      text: initialVault.serialize(),
-      keyBytes: vek,
-    );
-
-    // 10. Build envelope and save to local storage
-    final nowIso = DateTime.now().toIso8601String();
-    final envelope = VaultEnvelope(
-      version: VaultEnvelope.currentVersion,
-      magic: VaultEnvelope.currentMagic,
-      kdf: {
-        'algorithm': 'Argon2id',
-        'salt': base64Encode(masterSalt),
-        'memoryKb': 65536,
-        'iterations': 3,
-        'parallelism': 1,
-      },
-      wrappedVekMaster: wrappedVekMaster,
-      wrappedVekRecovery: wrappedVekRecovery,
-      encryptedPayload: encryptedPayload,
-      createdIso: nowIso,
-      updatedIso: nowIso,
-    );
-
-    await _localStorage.saveEnvelope(envelope);
-
-    _vek = vek;
-    _vaultData = initialVault;
-    _currentEnvelope = envelope;
-    _isVaultCreated = true;
-    _isUnlocked = true;
-    _failedPinAttempts = 0;
-    _stage1DeviceAuthPassed = true;
+  Future<void> changeAccess(
+    String proof,
+    Access access,
+    String newPin,
+    bool device,
+  ) => _serial((token) async {
+    await _verify(token, proof, access);
+    _check(token);
+    final next = await _install(token, _current!, _vek!, newPin, device);
+    _check(token);
+    _current = next;
     notifyListeners();
+  });
 
-    return recoveryKey;
-  }
-
-  /// STAGE 1 — Device Authentication (OS Biometrics / Windows Hello)
-  Future<bool> executeStage1DeviceAuth() async {
-    if (!_biometricAvailable || !_biometricEnabled) {
-      // Biometrics not configured or supported -> Stage 1 skipped for PIN fallback
-      _stage1DeviceAuthPassed = true;
-      notifyListeners();
-      return true;
-    }
-
-    final authenticated = await _localAuth.authenticate(
-      localizedReason: 'Stage 1 of 2: Trusted Device Authentication',
-    );
-
-    if (!authenticated) {
-      _stage1DeviceAuthPassed = false;
-      _stage1BiometricSecret = null;
-      notifyListeners();
-      throw Exception('Stage 1 Device Authentication failed or cancelled.');
-    }
-
-    _stage1BiometricSecret = await _secureStorage.getBiometricLocalSecret();
-    _stage1DeviceAuthPassed = true;
-    notifyListeners();
-    return true;
-  }
-
-  /// STAGE 2 — Independent Aegis PIN Authentication (2-Stage MFA Unlock)
-  Future<bool> unlockWithPin(String pin) async {
-    if (isLockedOut) {
-      throw Exception('Locked out due to repeated failed attempts. Please wait $lockoutSecondsRemaining seconds.');
-    }
-
-    // Require Stage 1 completion if biometrics is enabled
-    if (_biometricEnabled && !_stage1DeviceAuthPassed) {
-      throw Exception('Please complete Stage 1 Device Authentication first.');
-    }
-
-    final pinSaltStr = await _secureStorage.getPinSalt();
-    if (pinSaltStr == null) {
-      throw Exception('Local PIN authentication not configured. Use Master Passphrase.');
-    }
-    
-    final pinSalt = base64Decode(pinSaltStr);
-    List<int>? vek;
-
-    try {
-      if (_biometricEnabled) {
-        // STRICT BIOMETRIC ENFORCEMENT:
-        // Attackers who bypass UI cannot unwrap the VEK without the biometric secret.
-        // We reject falling back to PIN-only unwrapping if biometrics are mandated.
-        final wrappedVekBiometricStr = await _secureStorage.getWrappedVekBiometric();
-        if (_stage1BiometricSecret == null || wrappedVekBiometricStr == null) {
-           throw Exception('Biometric key material missing or stage 1 bypassed.');
-        }
-
-        final wrappedVekBiometric = jsonDecode(wrappedVekBiometricStr) as Map<String, dynamic>;
-        final mfaSaltStr = wrappedVekBiometric['salt'] as String?;
-        if (mfaSaltStr == null) throw Exception('MFA Salt missing');
-        
-        final mfaSalt = base64Decode(mfaSaltStr);
-        final mfaKey = await _crypto.deriveKeyArgon2id(
-          passphrase: '$_stage1BiometricSecret:$pin',
-          salt: mfaSalt,
-        );
-        vek = await _crypto.unwrapKey(
-          wrappedPayload: wrappedVekBiometric,
-          wrappingKey: mfaKey,
-        );
-        
-        // Security Migration: Delete legacy PIN-only bypass if it still exists
-        final legacyPinWrap = await _secureStorage.getWrappedVekLocal();
-        if (legacyPinWrap != null) {
-            await _secureStorage.deleteWrappedVekLocal();
-        }
-      } else {
-        // Biometrics disabled by user, fallback to PIN-only unwrapping
-        final wrappedVekLocalStr = await _secureStorage.getWrappedVekLocal();
-        if (wrappedVekLocalStr == null) throw Exception('Local PIN key material missing.');
-        
-        final wrappedVekLocal = jsonDecode(wrappedVekLocalStr) as Map<String, dynamic>;
-        final pinKey = await _crypto.deriveKeyArgon2id(
-          passphrase: pin,
-          salt: pinSalt,
-        );
-
-        vek = await _crypto.unwrapKey(
-          wrappedPayload: wrappedVekLocal,
-          wrappingKey: pinKey,
-        );
-      }
-
-      // Load envelope & decrypt payload
-      final envelope = await _localStorage.loadEnvelope();
-      if (envelope == null) throw Exception('Vault file not found.');
-
-      final payloadStr = await _crypto.decryptString(
-        encryptedPayload: envelope.encryptedPayload,
-        keyBytes: vek,
-      );
-
-      _vek = vek;
-      _vaultData = VaultData.deserialize(payloadStr);
-      _currentEnvelope = envelope;
-      _isUnlocked = true;
-      _failedPinAttempts = 0;
-      notifyListeners();
-      return true;
-    } catch (e) {
-      _failedPinAttempts++;
-      if (_failedPinAttempts >= 5) {
-        _lockoutUntil = DateTime.now().add(const Duration(seconds: 30));
-      }
-      notifyListeners();
-      throw Exception('Incorrect PIN or compromised credentials. Attempt $_failedPinAttempts.');
-    }
-  }
-
-  /// Unlock vault using Master Passphrase
-  Future<bool> unlockWithMasterPassphrase(String passphrase) async {
-    final envelope = await _localStorage.loadEnvelope();
-    if (envelope == null) throw Exception('Vault file not found.');
-
-    final masterSalt = base64Decode(envelope.kdf['salt'] as String);
-    final memoryKb = envelope.kdf['memoryKb'] as int? ?? 65536;
-    final iterations = envelope.kdf['iterations'] as int? ?? 3;
-    final parallelism = envelope.kdf['parallelism'] as int? ?? 1;
-
-    try {
-      final masterKey = await _crypto.deriveKeyArgon2id(
-        passphrase: passphrase,
-        salt: masterSalt,
-        memory: memoryKb,
-        iterations: iterations,
-        parallelism: parallelism,
-      );
-
-      final vek = await _crypto.unwrapKey(
-        wrappedPayload: envelope.wrappedVekMaster,
-        wrappingKey: masterKey,
-      );
-
-      final payloadStr = await _crypto.decryptString(
-        encryptedPayload: envelope.encryptedPayload,
-        keyBytes: vek,
-      );
-
-      _vek = vek;
-      _vaultData = VaultData.deserialize(payloadStr);
-      _currentEnvelope = envelope;
-      _isUnlocked = true;
-      _failedPinAttempts = 0;
-      _stage1DeviceAuthPassed = true;
-      
-      // Perform security migration on master passphrase unlock if biometrics enabled
-      if (_biometricEnabled) {
-          final legacyPinWrap = await _secureStorage.getWrappedVekLocal();
-          if (legacyPinWrap != null) {
-              await _secureStorage.deleteWrappedVekLocal();
-          }
-      }
-      
-      notifyListeners();
-      return true;
-    } catch (e) {
-      throw Exception('Incorrect Master Passphrase.');
-    }
-  }
-
-  /// Unlock vault using Emergency Recovery Key
-  Future<bool> unlockWithRecoveryKey(String recoveryKey) async {
-    final envelope = await _localStorage.loadEnvelope();
-    if (envelope == null || envelope.wrappedVekRecovery == null) {
-      throw Exception('Vault file or recovery metadata not found.');
-    }
-
-    final recoverySaltStr = envelope.wrappedVekRecovery!['salt'] as String?;
-    if (recoverySaltStr == null) {
-      throw Exception('Recovery salt missing from vault.');
-    }
-
-    final recoverySalt = base64Decode(recoverySaltStr);
-
-    try {
-      final recoveryKeyBytes = await _crypto.deriveKeyArgon2id(
-        passphrase: recoveryKey.trim().toUpperCase(),
-        salt: recoverySalt,
-      );
-
-      final vek = await _crypto.unwrapKey(
-        wrappedPayload: envelope.wrappedVekRecovery!,
-        wrappingKey: recoveryKeyBytes,
-      );
-
-      final payloadStr = await _crypto.decryptString(
-        encryptedPayload: envelope.encryptedPayload,
-        keyBytes: vek,
-      );
-
-      _vek = vek;
-      _vaultData = VaultData.deserialize(payloadStr);
-      _currentEnvelope = envelope;
-      _isUnlocked = true;
-      _failedPinAttempts = 0;
-      _stage1DeviceAuthPassed = true;
-      notifyListeners();
-      return true;
-    } catch (e) {
-      throw Exception('Invalid Emergency Recovery Key.');
-    }
-  }
-
-  /// Restore vault from imported backup file
-  Future<void> restoreVaultFromBackup({
-    required VaultEnvelope backupEnvelope,
-    required String passphraseOrRecoveryKey,
+  Future<void> restore({
+    required VaultEnvelope? backup,
+    required String proof,
+    required Access access,
     required String newPin,
-    required bool enableBiometrics,
-  }) async {
-    List<int>? vek;
-
+    required bool device,
+  }) => _serial((token) async {
+    if (isVaultCreated && !isUnlocked && !unreadable && backup != null) {
+      throw StateError('Unlock before replacing');
+    }
+    final env = backup ?? (await _local.previous())!;
+    final key = await _portable(env, proof, access);
     try {
-      final masterSalt = base64Decode(backupEnvelope.kdf['salt'] as String);
-      final masterKey = await _crypto.deriveKeyArgon2id(
-        passphrase: passphraseOrRecoveryKey,
-        salt: masterSalt,
+      final data = await _decode(env.encryptedPayload, key);
+      final next = await _install(
+        token,
+        env,
+        key,
+        newPin,
+        device,
+        recovery: backup == null || unreadable,
       );
-
-      vek = await _crypto.unwrapKey(
-        wrappedPayload: backupEnvelope.wrappedVekMaster,
-        wrappingKey: masterKey,
-      );
-    } catch (_) {
-      if (backupEnvelope.wrappedVekRecovery != null) {
-        final recoverySaltStr = backupEnvelope.wrappedVekRecovery!['salt'] as String?;
-        if (recoverySaltStr != null) {
-          final recoverySalt = base64Decode(recoverySaltStr);
-          final recoveryKeyBytes = await _crypto.deriveKeyArgon2id(
-            passphrase: passphraseOrRecoveryKey.trim().toUpperCase(),
-            salt: recoverySalt,
-          );
-
-          vek = await _crypto.unwrapKey(
-            wrappedPayload: backupEnvelope.wrappedVekRecovery!,
-            wrappingKey: recoveryKeyBytes,
-          );
-        }
-      }
+      pendingImport = null;
+      _publish(token, next, key, data);
+    } finally {
+      _clear(key);
     }
+  });
 
-    if (vek == null) {
-      throw Exception('Failed to decrypt backup. Incorrect Passphrase or Recovery Key.');
-    }
-
-    final payloadStr = await _crypto.decryptString(
-      encryptedPayload: backupEnvelope.encryptedPayload,
-      keyBytes: vek,
-    );
-    final restoredVaultData = VaultData.deserialize(payloadStr);
-
-    final pinSalt = _crypto.generateRandomBytes(16);
-    final pinHashBytes = await _crypto.deriveKeyArgon2id(
-      passphrase: newPin,
-      salt: pinSalt,
-      iterations: 1,
-    );
-    
-    await _secureStorage.savePinData(
-      pinHash: base64Encode(pinHashBytes),
-      pinSalt: base64Encode(pinSalt),
-    );
-
-    if (enableBiometrics) {
-      final biometricSecretBytes = _crypto.generateRandomBytes(32);
-      final biometricSecretStr = base64Encode(biometricSecretBytes);
-      final mfaSalt = _crypto.generateRandomBytes(16);
-      final mfaKey = await _crypto.deriveKeyArgon2id(
-        passphrase: '$biometricSecretStr:$newPin',
-        salt: mfaSalt,
-      );
-      final wrappedVekBiometric = await _crypto.wrapKey(
-        vek: vek,
-        wrappingKey: mfaKey,
-      );
-      wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
-
-      await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
-      await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
-      await _secureStorage.deleteWrappedVekLocal();
-    } else {
-      final pinKey = await _crypto.deriveKeyArgon2id(
-        passphrase: newPin,
-        salt: pinSalt,
-      );
-      final wrappedVekLocal = await _crypto.wrapKey(
-        vek: vek,
-        wrappingKey: pinKey,
-      );
-      
-      await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
-      await _secureStorage.deleteBiometricLocalSecret();
-      await _secureStorage.deleteWrappedVekBiometric();
-    }
-
-    await _secureStorage.setBiometricsEnabled(enableBiometrics);
-
-    await _localStorage.saveEnvelope(backupEnvelope);
-
-    _vek = vek;
-    _vaultData = restoredVaultData;
-    _currentEnvelope = backupEnvelope;
-    _isVaultCreated = true;
-    _isUnlocked = true;
-    _biometricEnabled = enableBiometrics;
-    _failedPinAttempts = 0;
-    _stage1DeviceAuthPassed = true;
-    notifyListeners();
-  }
-
-  /// Lock vault and scrub memory
-  void lockVault() {
-    if (_vek != null) {
-      _vek!.fillRange(0, _vek!.length, 0);
-      _vek = null;
-    }
-    _vaultData = null;
-    _isUnlocked = false;
-    _stage1DeviceAuthPassed = false;
-    _stage1BiometricSecret = null;
-    notifyListeners();
-  }
-
-  /// Save changes to the vault
-  Future<void> saveVaultData(VaultData newData) async {
-    if (!_isUnlocked || _vek == null || _currentEnvelope == null) {
-      throw Exception('Cannot save vault: Vault is locked.');
-    }
-
-    final encryptedPayload = await _crypto.encryptString(
-      text: newData.serialize(),
-      keyBytes: _vek!,
-    );
-
-    final updatedEnvelope = VaultEnvelope(
-      version: _currentEnvelope!.version,
-      magic: _currentEnvelope!.magic,
-      kdf: _currentEnvelope!.kdf,
-      wrappedVekMaster: _currentEnvelope!.wrappedVekMaster,
-      wrappedVekRecovery: _currentEnvelope!.wrappedVekRecovery,
-      encryptedPayload: encryptedPayload,
-      createdIso: _currentEnvelope!.createdIso,
-      updatedIso: DateTime.now().toIso8601String(),
-    );
-
-    await _localStorage.saveEnvelope(updatedEnvelope);
-    _currentEnvelope = updatedEnvelope;
-    _vaultData = newData;
-    notifyListeners();
-  }
-
-  /// Securely enable or disable biometric auth requiring current PIN
-  Future<void> setBiometricsEnabled(bool enabled, String pin) async {
-    if (!_isUnlocked || _vek == null) {
-      throw Exception('Vault must be unlocked to change biometric settings.');
-    }
-    
-    // 1. Verify PIN before allowing toggle
-    final pinSaltStr = await _secureStorage.getPinSalt();
-    final pinHashStr = await _secureStorage.getPinHash();
-    if (pinSaltStr == null || pinHashStr == null) {
-       throw Exception('Local PIN data corrupted or missing.');
-    }
-    
-    final pinSalt = base64Decode(pinSaltStr);
-    final attemptedHashBytes = await _crypto.deriveKeyArgon2id(
-      passphrase: pin,
-      salt: pinSalt,
-      iterations: 1,
-    );
-    
-    if (base64Encode(attemptedHashBytes) != pinHashStr) {
-      throw Exception('Incorrect PIN.');
-    }
-    
-    // 2. Perform Toggle and Re-wrap
-    if (enabled) {
-      final biometricSecretBytes = _crypto.generateRandomBytes(32);
-      final biometricSecretStr = base64Encode(biometricSecretBytes);
-      final mfaSalt = _crypto.generateRandomBytes(16);
-      final mfaKey = await _crypto.deriveKeyArgon2id(
-        passphrase: '$biometricSecretStr:$pin',
-        salt: mfaSalt,
-      );
-      final wrappedVekBiometric = await _crypto.wrapKey(
-        vek: _vek!,
-        wrappingKey: mfaKey,
-      );
-      wrappedVekBiometric['salt'] = base64Encode(mfaSalt);
-
-      await _secureStorage.saveBiometricLocalSecret(biometricSecretStr);
-      await _secureStorage.saveWrappedVekBiometric(jsonEncode(wrappedVekBiometric));
-      await _secureStorage.deleteWrappedVekLocal();
-    } else {
-      final pinKey = await _crypto.deriveKeyArgon2id(
-        passphrase: pin,
-        salt: pinSalt,
-      );
-      final wrappedVekLocal = await _crypto.wrapKey(
-        vek: _vek!,
-        wrappingKey: pinKey,
-      );
-      
-      await _secureStorage.saveWrappedVekLocal(jsonEncode(wrappedVekLocal));
-      await _secureStorage.deleteBiometricLocalSecret();
-      await _secureStorage.deleteWrappedVekBiometric();
-    }
-    
-    await _secureStorage.setBiometricsEnabled(enabled);
-    _biometricEnabled = enabled;
-    notifyListeners();
-  }
+  Future<void> update(VaultData Function(VaultData) change) =>
+      _serial((token) async {
+        final env = _current!;
+        final data = change(_data!);
+        final box = await _encode(data, _vek!);
+        _check(token);
+        final next = VaultEnvelope(
+          version: env.version,
+          magic: env.magic,
+          localSlot: env.localSlot,
+          kdf: env.kdf,
+          wrappedVekMaster: env.wrappedVekMaster,
+          wrappedVekRecovery: env.wrappedVekRecovery,
+          encryptedPayload: box,
+          createdIso: env.createdIso,
+          updatedIso: DateTime.now().toUtc().toIso8601String(),
+        );
+        await _local.saveEnvelope(
+          next,
+          expected: env,
+          beforeCommit: () => _check(token),
+        );
+        _check(token);
+        _data = data;
+        _current = next;
+        notifyListeners();
+      });
 
   Future<void> setLockTimeoutMinutes(int minutes) async {
-    await _secureStorage.setLockTimeoutMinutes(minutes);
-    _lockTimeoutMinutes = minutes;
+    if (!isUnlocked || minutes < 1 || minutes > 60) throw ArgumentError();
+    await _secure.write('lock_timeout_minutes', '$minutes');
+    lockTimeoutMinutes = minutes;
     notifyListeners();
   }
 
-  /// Export backup file
   Future<String?> exportBackup() async {
-    if (_currentEnvelope == null) throw Exception('No vault envelope available.');
-    return await _backupService.exportBackup(_currentEnvelope!);
+    if (!isUnlocked) throw StateError('Locked');
+    return BackupService().exportBackup(_current!);
   }
 
-  /// Wipe entire vault from device
-  Future<void> wipeVault() async {
-    await _localStorage.wipeVaultFile();
-    await _secureStorage.clearAll();
-    lockVault();
-    _isVaultCreated = false;
-    _currentEnvelope = null;
+  Future<void> wipeVault(String proof, Access access) => _serial((token) async {
+    await _verify(token, proof, access);
+    _check(token);
+    final slot = _current!.localSlot;
+    await _local.wipeVaultFile(_current!);
+    _reset();
+    pendingImport = null;
+    isVaultCreated = false;
+    biometricEnabled = false;
     notifyListeners();
-  }
+    await _retire(slot);
+    await _secure.clearAll();
+  });
 }

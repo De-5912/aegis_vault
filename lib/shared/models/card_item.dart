@@ -25,9 +25,9 @@ class CardItem {
     this.notes = '',
     DateTime? updatedAt,
     this.isFavorite = false,
-  })  : cardNetwork = _normalizeNetwork(cardNetwork),
-        cardCategory = _normalizeCategory(cardCategory),
-        updatedAt = updatedAt ?? DateTime.now();
+  }) : cardNetwork = _normalizeNetwork(cardNetwork),
+       cardCategory = _normalizeCategory(cardCategory),
+       updatedAt = updatedAt ?? DateTime.now();
 
   static String _normalizeNetwork(String raw) {
     final clean = raw.trim().toLowerCase();
@@ -54,36 +54,36 @@ class CardItem {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'bankName': bankName,
-        'cardNickname': cardNickname,
-        'cardholderName': cardholderName,
-        'cardNumber': cardNumber,
-        'expirationMonth': expirationMonth,
-        'expirationYear': expirationYear,
-        'cardNetwork': cardNetwork,
-        'cardCategory': cardCategory,
-        'notes': notes,
-        'updatedAt': updatedAt.toIso8601String(),
-        'isFavorite': isFavorite,
-      };
+    'id': id,
+    'bankName': bankName,
+    'cardNickname': cardNickname,
+    'cardholderName': cardholderName,
+    'cardNumber': cardNumber,
+    'expirationMonth': expirationMonth,
+    'expirationYear': expirationYear,
+    'cardNetwork': cardNetwork,
+    'cardCategory': cardCategory,
+    'notes': notes,
+    'updatedAt': updatedAt.toIso8601String(),
+    'isFavorite': isFavorite,
+  };
 
   factory CardItem.fromJson(Map<String, dynamic> json) => CardItem(
-        id: json['id'] as String,
-        bankName: json['bankName'] as String? ?? '',
-        cardNickname: json['cardNickname'] as String? ?? '',
-        cardholderName: json['cardholderName'] as String? ?? '',
-        cardNumber: json['cardNumber'] as String? ?? '',
-        expirationMonth: json['expirationMonth'] as String? ?? '',
-        expirationYear: json['expirationYear'] as String? ?? '',
-        cardNetwork: json['cardNetwork'] as String? ?? 'Visa',
-        cardCategory: json['cardCategory'] as String? ?? 'Credit',
-        notes: json['notes'] as String? ?? '',
-        updatedAt: json['updatedAt'] != null
-            ? DateTime.tryParse(json['updatedAt'] as String) ?? DateTime.now()
-            : DateTime.now(),
-        isFavorite: json['isFavorite'] as bool? ?? false,
-      );
+    id: json['id'] as String,
+    bankName: json['bankName'] as String? ?? '',
+    cardNickname: json['cardNickname'] as String? ?? '',
+    cardholderName: json['cardholderName'] as String? ?? '',
+    cardNumber: json['cardNumber'] as String? ?? '',
+    expirationMonth: json['expirationMonth'] as String? ?? '',
+    expirationYear: json['expirationYear'] as String? ?? '',
+    cardNetwork: json['cardNetwork'] as String? ?? 'Visa',
+    cardCategory: json['cardCategory'] as String? ?? 'Credit',
+    notes: json['notes'] as String? ?? '',
+    updatedAt: json['updatedAt'] != null
+        ? DateTime.tryParse(json['updatedAt'] as String) ?? DateTime.now()
+        : DateTime.now(),
+    isFavorite: json['isFavorite'] as bool? ?? false,
+  );
 
   CardItem copyWith({
     String? id,

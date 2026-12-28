@@ -1,287 +1,128 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../app/tokens.dart';
+
+import '../../app/theme.dart';
 import '../../core/security/auth_service.dart';
-import '../../shared/widgets/aegis_text_field.dart';
+import '../../shared/widgets/common.dart';
+import '../access.dart';
 
-class SettingsScreen extends StatefulWidget {
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
-
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
-
-class _SettingsScreenState extends State<SettingsScreen> {
-  final _passphraseController = TextEditingController();
-  final _pinController = TextEditingController();
-
-  Future<void> _viewRecoveryKey() async {
-    _passphraseController.clear();
-
-    final verified = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: ObsidianTokens.midnight,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-            side: const BorderSide(color: ObsidianTokens.slateBorder),
-          ),
-          title: const Text('Security Verification', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w800)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Enter your Master Passphrase to reveal Emergency Recovery Key:', style: TextStyle(color: ObsidianTokens.mutedSilver, fontSize: 13)),
-              const SizedBox(height: 16),
-              AegisTextField(
-                controller: _passphraseController,
-                label: 'Master Passphrase',
-                isPassword: true,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel', style: TextStyle(color: ObsidianTokens.mutedSilver)),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                final authService = context.read<AuthService>();
-                try {
-                  final valid = await authService.unlockWithMasterPassphrase(_passphraseController.text);
-                  if (dialogContext.mounted) Navigator.pop(dialogContext, valid);
-                } catch (_) {
-                  if (dialogContext.mounted) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      const SnackBar(content: Text('Incorrect Master Passphrase')),
-                    );
-                  }
-                }
-              },
-              child: const Text('Verify'),
-            ),
-          ],
-        );
-      },
-    );
-
-    _passphraseController.clear(); // Sanitize
-
-    if (verified == true && mounted) {
-      final authService = context.read<AuthService>();
-      final key = authService.currentEnvelope?.wrappedVekRecovery != null
-          ? 'EMERGENCY RECOVERY KEY ACTIVE'
-          : 'NO RECOVERY KEY AVAILABLE';
-
-      showDialog(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          backgroundColor: ObsidianTokens.midnight,
-          title: const Text('Emergency Recovery Key', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w800)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Your recovery key protects cross-device restore capability:', style: TextStyle(color: ObsidianTokens.mutedSilver, fontSize: 13)),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: ObsidianTokens.obsidian,
-                  borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-                  border: Border.all(color: ObsidianTokens.emeraldSuccess),
-                ),
-                child: SelectableText(
-                  key,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w800,
-                    color: ObsidianTokens.emeraldSuccess,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-
-  Future<void> _toggleBiometrics(bool newValue) async {
-    _pinController.clear();
-    final authService = context.read<AuthService>();
-
-    final verified = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: ObsidianTokens.midnight,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-            side: const BorderSide(color: ObsidianTokens.slateBorder),
-          ),
-          title: const Text('Security Verification', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w800)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                newValue ? 'Enter your PIN to enable biometrics:' : 'Enter your PIN to disable biometrics and rely only on PIN:',
-                style: const TextStyle(color: ObsidianTokens.mutedSilver, fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              AegisTextField(
-                controller: _pinController,
-                label: 'Aegis PIN',
-                isPassword: true,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel', style: TextStyle(color: ObsidianTokens.mutedSilver)),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                try {
-                  // Verify PIN and apply setting in one step using the new method
-                  await authService.setBiometricsEnabled(newValue, _pinController.text);
-                  if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                } catch (e) {
-                  if (dialogContext.mounted) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
-                    );
-                  }
-                }
-              },
-              child: const Text('Verify & Save'),
-            ),
-          ],
-        );
-      },
-    );
-
-    _pinController.clear(); // Sanitize
-    if (verified == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(newValue ? 'Biometrics enabled securely' : 'Biometrics disabled securely')),
-      );
-    }
-  }
-
-  Future<void> _wipeVault() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: ObsidianTokens.midnight,
-        title: const Text('WIPE ENTIRE VAULT', style: TextStyle(color: ObsidianTokens.crimsonError, fontWeight: FontWeight.w800)),
-        content: const Text(
-          'Warning: This action will permanently erase all encrypted data, local keys, and settings from this device. THIS CANNOT BE UNDONE.',
-          style: TextStyle(color: ObsidianTokens.mutedSilver, fontSize: 13),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel', style: TextStyle(color: ObsidianTokens.mutedSilver))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: ObsidianTokens.crimsonError),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Permanently Erase Vault'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm != true) return;
-
-    final authService = context.read<AuthService>();
-    await authService.wipeVault();
-
-    if (mounted) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final authService = context.watch<AuthService>();
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Security & Vault Settings'),
-      ),
-      body: SafeArea(
+    final auth = context.watch<AuthService>();
+    final minutes = auth.lockTimeoutMinutes;
+    Widget group(String name) => Padding(
+      padding: const EdgeInsets.fromLTRB(14, 22, 0, 8),
+      child: Text(name, style: eyebrow),
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 32),
           children: [
-            const Text(
-              'Multifactor Authentication',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: ObsidianTokens.imperialViolet),
+            group('ACCESS'),
+            if (auth.cleanupWarning)
+              const Text(
+                'Previous device credentials may still exist. Avoid relying on the change until you have verified local storage.',
+                style: TextStyle(color: danger),
+              ),
+            ListTile(
+              leading: const Icon(Icons.pin_outlined),
+              title: const Text('PIN and device verification'),
+              subtitle: Text(
+                auth.legacy
+                    ? 'Legacy access · Set a new PIN to migrate'
+                    : auth.biometricEnabled
+                    ? 'Device verification and vault PIN'
+                    : 'Vault PIN only',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openAccess(context, Mode.change),
             ),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              title: const Text('Enable Stage 1 Device Auth', style: TextStyle(fontWeight: FontWeight.w700, color: ObsidianTokens.platinum)),
-              subtitle: const Text('Windows Hello / Fingerprint / Biometrics'),
-              value: authService.biometricEnabled,
-              activeThumbColor: ObsidianTokens.imperialViolet,
-              onChanged: (val) {
-                _toggleBiometrics(val);
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('Auto-lock'),
+              subtitle: Text('After $minutes min of inactivity or when hidden'),
+              onTap: () async {
+                final result = await showDialog<int>(
+                  context: context,
+                  builder: (ctx) => SimpleDialog(
+                    title: const Text('Lock after inactivity'),
+                    children: [
+                      for (final n in [1, 2, 5, 10, 15, 30])
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, n),
+                          child: Text('$n min'),
+                        ),
+                    ],
+                  ),
+                );
+                if (result != null && context.mounted) {
+                  try {
+                    await auth.setLockTimeoutMinutes(result);
+                  } catch (_) {
+                    if (context.mounted) {
+                      message(context, 'Could not save timeout.');
+                    }
+                  }
+                }
               },
             ),
-            const Divider(color: ObsidianTokens.slateBorder),
+            const Divider(),
+            group('BACKUP & RECOVERY'),
             ListTile(
-              title: const Text('Auto-Lock Timeout', style: TextStyle(fontWeight: FontWeight.w700, color: ObsidianTokens.platinum)),
-              subtitle: Text('Lock after ${authService.lockTimeoutMinutes} minutes of inactivity', style: const TextStyle(color: ObsidianTokens.mutedSilver)),
-              trailing: DropdownButton<int>(
-                value: authService.lockTimeoutMinutes,
-                dropdownColor: ObsidianTokens.midnight,
-                items: const [
-                  DropdownMenuItem(value: 1, child: Text('1 min')),
-                  DropdownMenuItem(value: 5, child: Text('5 min')),
-                  DropdownMenuItem(value: 15, child: Text('15 min')),
-                  DropdownMenuItem(value: 30, child: Text('30 min')),
-                ],
-                onChanged: (val) {
-                  if (val != null) {
-                    authService.setLockTimeoutMinutes(val);
+              leading: const Icon(Icons.save_alt),
+              title: const Text('Export encrypted backup'),
+              subtitle: const Text('Save an .aegis file to local storage.'),
+              onTap: () async {
+                try {
+                  final result = await auth.exportBackup();
+                  if (result != null && context.mounted) {
+                    message(context, 'Backup exported');
                   }
-                },
-              ),
+                } catch (_) {
+                  if (context.mounted) {
+                    message(context, 'Export failed. Check the destination.');
+                  }
+                }
+              },
             ),
-            const Divider(color: ObsidianTokens.slateBorder),
             ListTile(
-              leading: const Icon(Icons.key_outlined, color: ObsidianTokens.emeraldSuccess),
-              title: const Text('Emergency Recovery Key', style: TextStyle(fontWeight: FontWeight.w700, color: ObsidianTokens.platinum)),
-              subtitle: const Text('Verify Master Passphrase to view recovery key', style: TextStyle(color: ObsidianTokens.mutedSilver)),
-              trailing: const Icon(Icons.chevron_right, color: ObsidianTokens.mutedSilver),
-              onTap: _viewRecoveryKey,
-            ),
-            const SizedBox(height: 32),
-            const Text(
-              'Danger Zone',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: ObsidianTokens.crimsonError),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              color: ObsidianTokens.crimsonError.withValues(alpha: 0.1),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-                side: const BorderSide(color: ObsidianTokens.crimsonError, width: 1),
+              leading: const Icon(Icons.restore),
+              title: Text(
+                auth.pendingImport == null
+                    ? 'Restore backup'
+                    : 'Continue restore',
               ),
-              child: ListTile(
-                leading: const Icon(Icons.delete_forever_outlined, color: ObsidianTokens.crimsonError),
-                title: const Text(
-                  'Wipe Encrypted Vault',
-                  style: TextStyle(color: ObsidianTokens.crimsonError, fontWeight: FontWeight.w800),
-                ),
-                subtitle: const Text('Permanently delete all local data and credentials', style: TextStyle(color: ObsidianTokens.mutedSilver)),
-                onTap: _wipeVault,
+              subtitle: const Text(
+                'Replaces this vault after verification. Picking a file may lock the vault. Unlock and return here to continue.',
+              ),
+              onTap: () => openAccess(context, Mode.restore),
+            ),
+            ListTile(
+              leading: const Icon(Icons.key_outlined),
+              title: const Text('Emergency key'),
+              subtitle: Text(
+                auth.hasRecovery
+                    ? 'Configured. Only shown at creation. Keep it apart from your backup.'
+                    : 'Not configured. Keep your master passphrase safe.',
+              ),
+            ),
+            const Divider(),
+            group('LOCAL DATA'),
+            ListTile(
+              leading: const Icon(Icons.delete_forever_outlined, color: danger),
+              title: const Text('Erase vault', style: TextStyle(color: danger)),
+              onTap: () => openAccess(context, Mode.wipe),
+            ),
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text(
+                'No account or sync. Clipboard history and other apps may retain copies. Auto-clear is best effort.',
+                style: caption,
               ),
             ),
           ],

@@ -58,3 +58,14 @@ app.*.map.json
 *.sqlite
 /secrets/
 /credentials/
+/android/.kotlin/
+*.db
+*.db.*
+*.bak
+*.pfx
+*.p12
+*.pem
+*.key
+*.apk
+*.aab
+*.idsig
