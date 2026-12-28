@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aegis_vault/core/crypto/crypto_service.dart';
 import 'package:aegis_vault/core/crypto/password_generator.dart';
@@ -18,24 +19,36 @@ void main() {
       final key = crypto.generateRandomBytes(32);
       const plaintext = 'Super Secret Vault Data 123!@#';
 
-      final encrypted = await crypto.encryptString(text: plaintext, keyBytes: key);
+      final encrypted = await crypto.encryptString(
+        text: plaintext,
+        keyBytes: key,
+      );
       expect(encrypted.containsKey('cipherText'), isTrue);
       expect(encrypted.containsKey('nonce'), isTrue);
       expect(encrypted.containsKey('mac'), isTrue);
 
-      final decrypted = await crypto.decryptString(encryptedPayload: encrypted, keyBytes: key);
+      final decrypted = await crypto.decryptString(
+        encryptedPayload: encrypted,
+        keyBytes: key,
+      );
       expect(decrypted, equals(plaintext));
     });
 
     test('Corrupted Ciphertext / Mac Rejection', () async {
       final key = crypto.generateRandomBytes(32);
-      final encrypted = await crypto.encryptString(text: 'Secret', keyBytes: key);
+      final encrypted = await crypto.encryptString(
+        text: 'Secret',
+        keyBytes: key,
+      );
 
       final tampered = Map<String, String>.from(encrypted);
       tampered['mac'] = base64Encode(List<int>.filled(16, 0)); // Tamper MAC
 
       expect(
-        () async => await crypto.decryptString(encryptedPayload: tampered, keyBytes: key),
+        () async => await crypto.decryptString(
+          encryptedPayload: tampered,
+          keyBytes: key,
+        ),
         throwsA(anything),
       );
     });
@@ -62,12 +75,18 @@ void main() {
 
       // Key wrapping test
       final wrapped = await crypto.wrapKey(vek: vek, wrappingKey: derivedKey1);
-      final unwrapped = await crypto.unwrapKey(wrappedPayload: wrapped, wrappingKey: derivedKey1);
+      final unwrapped = await crypto.unwrapKey(
+        wrappedPayload: wrapped,
+        wrappingKey: derivedKey1,
+      );
       expect(unwrapped, equals(vek));
 
       // Wrong key unwrap failure
       expect(
-        () async => await crypto.unwrapKey(wrappedPayload: wrapped, wrappingKey: wrongKey),
+        () async => await crypto.unwrapKey(
+          wrappedPayload: wrapped,
+          wrappingKey: wrongKey,
+        ),
         throwsA(anything),
       );
     });
@@ -77,12 +96,21 @@ void main() {
       expect(recKey.length, equals(71)); // 64 hex chars + 7 hyphens
 
       final recSalt = crypto.generateRandomBytes(16);
-      final recKeyBytes = await crypto.deriveKeyArgon2id(passphrase: recKey, salt: recSalt);
+      final recKeyBytes = await crypto.deriveKeyArgon2id(
+        passphrase: recKey,
+        salt: recSalt,
+      );
 
       final vek = crypto.generateRandomBytes(32);
-      final wrappedRec = await crypto.wrapKey(vek: vek, wrappingKey: recKeyBytes);
+      final wrappedRec = await crypto.wrapKey(
+        vek: vek,
+        wrappingKey: recKeyBytes,
+      );
 
-      final unwrappedVek = await crypto.unwrapKey(wrappedPayload: wrappedRec, wrappingKey: recKeyBytes);
+      final unwrappedVek = await crypto.unwrapKey(
+        wrappedPayload: wrappedRec,
+        wrappingKey: recKeyBytes,
+      );
       expect(unwrappedVek, equals(vek));
     });
   });
@@ -90,17 +118,27 @@ void main() {
   group('Password & Passphrase Generator Tests', () {
     test('Password Generation & Entropy Calculation', () {
       final password = PasswordGenerator.generatePassword(
-        const PasswordGeneratorOptions(length: 20, includeSymbols: true, includeDigits: true),
+        const PasswordGeneratorOptions(
+          length: 20,
+          includeSymbols: true,
+          includeDigits: true,
+        ),
       );
       expect(password.length, equals(20));
 
       final entropy = PasswordGenerator.calculateEntropy(password);
       expect(entropy, greaterThan(60.0));
-      expect(PasswordGenerator.getStrengthLabel(entropy), equals('Very Strong'));
+      expect(
+        PasswordGenerator.getStrengthLabel(entropy),
+        equals('Very Strong'),
+      );
     });
 
     test('Passphrase Diceware Generation', () {
-      final passphrase = PasswordGenerator.generatePassphrase(wordCount: 5, separator: '-');
+      final passphrase = PasswordGenerator.generatePassphrase(
+        wordCount: 5,
+        separator: '-',
+      );
       final words = passphrase.split('-');
       expect(words.length, equals(5));
     });
@@ -155,8 +193,14 @@ void main() {
       expect(deserialized.credentials.length, equals(1));
       expect(deserialized.credentials.first.title, equals('GitHub'));
       expect(deserialized.cards.first.cardNumber, equals('4111111111111234'));
-      expect(deserialized.cards.first.maskedCardNumber, equals('•••• •••• •••• 1234'));
-      expect(deserialized.bankAccounts.first.maskedAccountNumber, equals('••••••••3210'));
+      expect(
+        deserialized.cards.first.maskedCardNumber,
+        equals('•••• •••• •••• 1234'),
+      );
+      expect(
+        deserialized.bankAccounts.first.maskedAccountNumber,
+        equals('••••••••3210'),
+      );
       expect(deserialized.notes.first.title, equals('Server Root Key'));
     });
   });

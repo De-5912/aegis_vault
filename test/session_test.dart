@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:aegis_vault/core/crypto/crypto_service.dart';
 import 'package:aegis_vault/core/crypto/vault_envelope.dart';
 import 'package:aegis_vault/core/security/auth_service.dart';
 import 'package:aegis_vault/core/storage/local_storage_service.dart';
@@ -221,7 +220,7 @@ void main() {
       expect(auth.legacy, false);
     },
   );
-  test('unsupported KDF and invalid collections are rejected', () async {
+  test('unsupported KDF is rejected before derivation', () async {
     await create();
     final e = (await disk.loadEnvelope())!;
     e.kdf['memoryKb'] = 999999999;
@@ -229,6 +228,5 @@ void main() {
       () => VaultEnvelope.deserialize(e.serialize()),
       throwsFormatException,
     );
-    expect(CryptoService().generateRandomBytes(32), hasLength(32));
   });
 }
