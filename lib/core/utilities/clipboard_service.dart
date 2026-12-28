@@ -1,23 +1,49 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 
-class ClipboardService {
-  static Timer? _clearTimer;
+import '../storage/secure_storage_service.dart';
 
-  static Future<void> copyWithAutoClear(String text, {int timeoutSeconds = 30, void Function()? onCleared}) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    _clearTimer?.cancel();
-    _clearTimer = Timer(Duration(seconds: timeoutSeconds), () async {
-      final currentData = await Clipboard.getData(Clipboard.kTextPlain);
-      if (currentData?.text == text) {
-        await Clipboard.setData(const ClipboardData(text: ''));
-        onCleared?.call();
-      }
-    });
+class ClipboardService {
+  static Timer? _timer;
+  static String? _owned;
+  static int _generation = 0;
+
+  static Future<void> copyWithAutoClear(
+    String text, {
+    int timeoutSeconds = 30,
+  }) async {
+    final generation = ++_generation;
+    if (Platform.isAndroid) {
+      await DeviceAccess.channel.invokeMethod<void>('copy', text);
+    } else {
+      await Clipboard.setData(ClipboardData(text: text));
+    }
+    if (generation != _generation) {
+      await _erase(text);
+      return;
+    }
+    _timer?.cancel();
+    _owned = text;
+    _timer = Timer(Duration(seconds: timeoutSeconds), clear);
   }
 
-  static void cancelAutoClear() {
-    _clearTimer?.cancel();
-    _clearTimer = null;
+  static Future<void> clear() async {
+    ++_generation;
+    _timer?.cancel();
+    final value = _owned;
+    _owned = null;
+    if (value != null) await _erase(value);
+  }
+
+  static Future<void> _erase(String value) async {
+    try {
+      if ((await Clipboard.getData(Clipboard.kTextPlain))?.text == value) {
+        await Clipboard.setData(const ClipboardData(text: ''));
+      }
+    } catch (_) {
+      /* Clipboard access can be denied in the background. */
+    }
   }
 }
