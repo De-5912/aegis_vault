@@ -94,11 +94,15 @@ class DeviceAccess {
       'slot': slot,
       'data': base64Decode(sealed),
     });
-    try {
-      return base64Encode(bytes!);
-    } finally {
-      bytes?.fillRange(0, bytes.length, 0);
+    // Flutter owns the method channel buffer and may return a read-only view.
+    return encodeDeviceSecret(bytes);
+  }
+
+  static String encodeDeviceSecret(Uint8List? bytes) {
+    if (bytes == null || bytes.length != 32) {
+      throw StateError('Invalid device response');
     }
+    return base64Encode(bytes);
   }
 
   Future<void> remove(String slot) async {

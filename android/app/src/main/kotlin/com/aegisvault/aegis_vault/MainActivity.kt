@@ -101,7 +101,12 @@ class MainActivity : FlutterFragmentActivity() {
                         val op = requireNotNull(result.cryptoObject?.cipher)
                         val bytes = if (sealing) op.iv + op.doFinal(input)
                             else op.doFinal(input, 12, input.size - 12)
-                        reply.success(bytes)
+                        try {
+                            reply.success(bytes)
+                        } finally {
+                            // MethodChannel has serialized the result into its own buffer.
+                            bytes.fill(0)
+                        }
                     } catch (_: Exception) {
                         reply.error("failed", "Key unavailable", null)
                     } finally {

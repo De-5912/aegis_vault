@@ -263,6 +263,16 @@ void main() {
       expect(auth.waitSeconds, 0);
     },
   );
+  test('Android read-only channel reply is usable and malformed replies fail closed', () {
+    final bytes = Uint8List.fromList(List.generate(32, (i) => i))
+        .asUnmodifiableView();
+    expect(DeviceAccess.encodeDeviceSecret(bytes), base64Encode(bytes));
+    expect(
+      () => DeviceAccess.encodeDeviceSecret(Uint8List(0)),
+      throwsStateError,
+    );
+    expect(() => DeviceAccess.encodeDeviceSecret(null), throwsStateError);
+  });
   test('unsupported KDF is rejected before derivation', () async {
     await create();
     final e = (await disk.loadEnvelope())!;
