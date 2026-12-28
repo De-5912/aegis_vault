@@ -165,7 +165,6 @@ void main() {
     await snap(t, 'welcome');
     await tap(t, find.text('Create vault'));
     await tap(t, find.widgetWithText(FilledButton, 'Create vault'));
-    await snap(t, 'validation');
     expect(find.text('Required'), findsWidgets);
     await snap(t, 'validation');
     await t.pageBack();
@@ -233,6 +232,65 @@ void main() {
       await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await t.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Unlock'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'phone adds, edits, stars and deletes a login without changing its password',
+    (t) async {
+      final service = Demo();
+      await render(t, service, const Size(390, 780));
+      await tap(t, find.byTooltip('New item'));
+      await tap(t, find.text('Password'));
+      Future<void> fill(String id, String text) async {
+        final input = find.descendant(
+          of: find.byKey(ValueKey(id)),
+          matching: find.byType(TextField),
+        );
+        await t.ensureVisible(input);
+        await t.enterText(input, text);
+      }
+
+      await fill('title', 'Test login');
+      await fill('password', '  deliberate spaces  ');
+      await tap(t, find.text('Save'));
+      expect(service.data.credentials.last.password, '  deliberate spaces  ');
+      await tap(t, find.text('Test login'));
+      await tap(t, find.byTooltip('Add favorite'));
+      expect(service.data.credentials.last.isFavorite, isTrue);
+      await tap(t, find.byTooltip('Edit'));
+      await fill('title', 'Changed login');
+      await tap(t, find.text('Save'));
+      expect(find.text('Changed login'), findsOneWidget);
+      expect(service.data.credentials.last.password, '  deliberate spaces  ');
+      await tap(t, find.text('Delete record'));
+      await tap(t, find.text('Delete'));
+      expect(service.data.credentials, hasLength(2));
+      expect(find.text('Changed login'), findsNothing);
+    },
+  );
+  testWidgets(
+    'keyboard leaves phone search available and background clears routes',
+    (t) async {
+      await render(t, Demo(), const Size(320, 568));
+      t.view.viewInsets = const FakeViewPadding(bottom: 310);
+      addTearDown(t.view.resetViewInsets);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'Travel');
+      await t.pumpAndSettle();
+      expect(find.text('Travel card'), findsOneWidget);
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      await tap(t, find.text('Travel card'));
+      await tap(t, find.byTooltip('Reveal Card number'));
+      expect(find.text('4111111111111111'), findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await t.pumpAndSettle();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('4111111111111111'), findsNothing);
       expect(find.text('Unlock'), findsOneWidget);
     },
   );

@@ -98,6 +98,10 @@ class Catalog {
     records.sort((a, b) => b.updated.compareTo(a.updated));
     for (final r in records) {
       byKey[r.key] = r;
+      categories[r.kind]!.add(r.category);
+      if (r.item is CardItem) {
+        categories[r.kind]!.add((r.item as CardItem).cardNetwork);
+      }
     }
     final counts = <String, int>{};
     for (final c in vault.credentials) {
@@ -107,6 +111,7 @@ class Catalog {
       if (counts[c.password]! > 1) reused.add(c.id);
     }
   }
+  final categories = {for (final k in Kind.values) k: <String>{}};
   final List<Record> records;
   final byKey = <String, Record>{};
   final reused = <String>{};

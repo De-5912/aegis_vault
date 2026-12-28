@@ -168,6 +168,10 @@ class _Editor extends State<Editor> {
   String? validate(Field f, String? raw) {
     final v = raw!.trim();
     if (f.required && v.isEmpty) return 'Required';
+    // Let owners update a legacy record without changing unrelated imported values.
+    if (widget.record != null && widget.record!.fields[f.key] == raw) {
+      return null;
+    }
     if (f.key == 'cardNumber' && !validCard(v)) {
       return 'Check the card number and digits';
     }
@@ -275,7 +279,7 @@ class _Editor extends State<Editor> {
                 inputs[f.key]!,
                 f.label,
                 key: ValueKey(f.key),
-                private: !f.public && (!f.long || widget.record != null),
+                private: !f.public,
                 type: f.number ? TextInputType.number : null,
                 validate: (v) => validate(f, v),
                 lines: f.long ? 6 : 1,
@@ -394,12 +398,14 @@ class _Inspector extends State<Inspector> {
   Widget build(BuildContext context) {
     final r = widget.record;
     final fields = r.fields;
-    final linked = context
-        .read<AuthService>()
-        .vaultData
-        ?.credentials
-        .where((c) => c.id == fields['linkedCredentialId'])
-        .firstOrNull;
+    final linked = fields['linkedCredentialId'] == null
+        ? null
+        : context
+              .read<AuthService>()
+              .vaultData
+              ?.credentials
+              .where((c) => c.id == fields['linkedCredentialId'])
+              .firstOrNull;
     if (r.protected && !verified) {
       return Center(
         child: FilledButton.icon(

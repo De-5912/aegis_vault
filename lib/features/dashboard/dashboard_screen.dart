@@ -43,6 +43,14 @@ class _DashboardScreen extends State<DashboardScreen> {
   bool sort = false;
   VaultData? snapshot;
   late Catalog index;
+  Catalog catalogFor(VaultData data) {
+    if (data != snapshot) {
+      snapshot = data;
+      index = Catalog(data);
+    }
+    return index;
+  }
+
   bool get tool => section == Section.generator || section == Section.settings;
   @override
   void dispose() {
@@ -101,6 +109,7 @@ class _DashboardScreen extends State<DashboardScreen> {
     if (key != null && mounted) {
       go(Section.all);
       setState(() => selection = key);
+      message(context, 'Record saved');
     }
   }
 
@@ -203,7 +212,7 @@ class _DashboardScreen extends State<DashboardScreen> {
         builder: (ctx) {
           final data = ctx.watch<AuthService>().vaultData;
           if (data == null) return const SizedBox();
-          final catalog = Catalog(data);
+          final catalog = catalogFor(data);
           final current = catalog.byKey[r.key];
           return Scaffold(
             appBar: AppBar(
@@ -235,16 +244,11 @@ class _DashboardScreen extends State<DashboardScreen> {
       alphabetical: sort,
       duplicates: section == Section.reused,
     );
-    final current =
-        filtered.where((r) => r.key == selection).firstOrNull ??
-        filtered.firstOrNull;
-    final categories = <String>{
-      for (final r in index.records)
-        if (section.kind == r.kind) r.category,
-    };
-    if (section == Section.cards) {
-      categories.addAll(snapshot!.cards.map((c) => c.cardNetwork));
-    }
+    final current = selection == null
+        ? filtered.firstOrNull
+        : filtered.where((r) => r.key == selection).firstOrNull ??
+              filtered.firstOrNull;
+    final categories = index.categories[section.kind] ?? <String>{};
     final list = Column(
       children: [
         Padding(
@@ -441,10 +445,7 @@ class _DashboardScreen extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final data = context.watch<AuthService>().vaultData;
     if (data == null) return const SizedBox();
-    if (data != snapshot) {
-      snapshot = data;
-      index = Catalog(data);
-    }
+    catalogFor(data);
     final wide =
         MediaQuery.sizeOf(context).width >= 940 &&
         MediaQuery.textScalerOf(context).scale(14) < 19;
