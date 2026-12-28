@@ -15,13 +15,13 @@ class ClipboardService {
     int timeoutSeconds = 30,
   }) async {
     final generation = ++_generation;
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isWindows) {
       await DeviceAccess.channel.invokeMethod<void>('copy', text);
     } else {
       await Clipboard.setData(ClipboardData(text: text));
     }
     if (generation != _generation) {
-      await _erase(text);
+      if (_owned == null) await _erase(text);
       return;
     }
     _timer?.cancel();
@@ -39,6 +39,10 @@ class ClipboardService {
 
   static Future<void> _erase(String value) async {
     try {
+      if (Platform.isWindows) {
+        await DeviceAccess.channel.invokeMethod<void>('clear');
+        return;
+      }
       if ((await Clipboard.getData(Clipboard.kTextPlain))?.text == value) {
         await Clipboard.setData(const ClipboardData(text: ''));
       }
