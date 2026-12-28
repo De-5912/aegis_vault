@@ -33,11 +33,18 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseStore = System.getenv("AEGIS_KEYSTORE")
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("production") {
+            storeFile = file(releaseStore)
+            storePassword = requireNotNull(System.getenv("AEGIS_STORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("AEGIS_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("AEGIS_KEY_PASSWORD"))
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("production")
         }
     }
 }
