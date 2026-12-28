@@ -1,760 +1,581 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../../app/tokens.dart';
-import '../../core/security/auth_service.dart';
-import '../../shared/widgets/responsive_layout.dart';
-import '../../shared/widgets/security_status_card.dart';
 
-import '../passwords/password_list_screen.dart';
-import '../cards/card_list_screen.dart';
-import '../banking/bank_list_screen.dart';
-import '../notes/note_list_screen.dart';
+import '../../app/theme.dart';
+import '../../core/security/auth_service.dart';
+import '../../shared/models/catalog.dart';
+import '../../shared/models/vault_data.dart';
+import '../../shared/widgets/common.dart';
+import '../records.dart';
+import '../access.dart';
 import '../generator/generator_screen.dart';
-import '../backup/backup_restore_screen.dart';
 import '../settings/settings_screen.dart';
+
+enum Section {
+  all('All items', Icons.folder_open_outlined),
+  favorites('Favorites', Icons.star_outline),
+  passwords('Passwords', Icons.key_outlined, Kind.login),
+  banks('Banks', Icons.account_balance_outlined, Kind.bank),
+  cards('Cards', Icons.credit_card, Kind.card),
+  notes('Notes', Icons.sticky_note_2_outlined, Kind.note),
+  reused('Reused passwords', Icons.content_copy, Kind.login),
+  generator('Generator', Icons.password),
+  settings('Settings', Icons.tune);
+
+  const Section(this.label, this.icon, [this.kind]);
+  final String label;
+  final IconData icon;
+  final Kind? kind;
+}
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
-
   @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
+  State<DashboardScreen> createState() => _DashboardScreen();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
-  int _selectedIndex = 0;
-  String _selectedSubFilter = 'All';
-
-  final List<String> _titles = [
-    'Aegis Vault Command Center',
-    'Credentials Vault',
-    'Payment Cards',
-    'Bank Accounts',
-    'Secure Notes',
-    'Password Generator',
-    'Backup & Recovery',
-    'Settings',
-  ];
-
+class _DashboardScreen extends State<DashboardScreen> {
+  Section section = Section.all;
+  final query = TextEditingController();
+  final focus = FocusNode();
+  String? category, selection;
+  bool sort = false;
+  VaultData? snapshot;
+  late Catalog index;
+  bool get tool => section == Section.generator || section == Section.settings;
   @override
-  Widget build(BuildContext context) {
-    final isDesktop = ResponsiveLayout.isDesktop(context) || ResponsiveLayout.isTablet(context);
-
-    return Scaffold(
-      appBar: isDesktop ? _buildDesktopAppBar() : _buildMobileAppBar(),
-      body: SafeArea(
-        child: isDesktop ? _buildMultiRegionDesktopLayout() : _buildMobileBody(),
-      ),
-      bottomNavigationBar: isDesktop ? null : _buildBottomNavBar(),
-    );
+  void dispose() {
+    query.dispose();
+    focus.dispose();
+    super.dispose();
   }
 
-  PreferredSizeWidget _buildDesktopAppBar() {
-    final authService = context.watch<AuthService>();
-    return AppBar(
-      title: Row(
-        children: [
-          const Icon(Icons.shield_outlined, color: ObsidianTokens.imperialViolet, size: 24),
-          const SizedBox(width: 12),
-          Text(
-            _titles[_selectedIndex],
-            style: const TextStyle(fontWeight: FontWeight.w900, color: ObsidianTokens.platinum, letterSpacing: 1.0),
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.password_outlined, color: ObsidianTokens.imperialViolet, size: 22),
-          onPressed: () => setState(() => _selectedIndex = 5),
-          tooltip: 'Password Generator',
-        ),
-        IconButton(
-          icon: const Icon(Icons.file_download_outlined, color: ObsidianTokens.antiqueGold, size: 22),
-          onPressed: () => setState(() => _selectedIndex = 6),
-          tooltip: 'Export .aegis Backup',
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: ObsidianTokens.emeraldSuccess.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: ObsidianTokens.emeraldSuccess.withValues(alpha: 0.4)),
-          ),
-          child: const Row(
-            children: [
-              Icon(Icons.lock, size: 12, color: ObsidianTokens.emeraldSuccess),
-              SizedBox(width: 4),
-              Text('ENCRYPTED', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ObsidianTokens.emeraldSuccess, letterSpacing: 1.0)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 12),
-        IconButton(
-          icon: const Icon(Icons.lock_clock_outlined, color: ObsidianTokens.amberWarning),
-          onPressed: () => authService.lockVault(),
-          tooltip: 'Lock Vault Now',
-        ),
-        const SizedBox(width: 12),
-      ],
-    );
+  void go(Section s) {
+    setState(() {
+      section = s;
+      query.clear();
+      category = null;
+      selection = null;
+    });
+    focus.unfocus();
   }
 
-  PreferredSizeWidget _buildMobileAppBar() {
-    final authService = context.watch<AuthService>();
-    return AppBar(
-      title: const Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.shield_outlined, color: ObsidianTokens.imperialViolet, size: 22),
-          SizedBox(width: 8),
-          Text(
-            'Aegis Vault',
-            style: TextStyle(fontWeight: FontWeight.w900, color: ObsidianTokens.platinum, letterSpacing: 1.0, fontSize: 18),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.lock_clock_outlined, color: ObsidianTokens.amberWarning),
-          onPressed: () => authService.lockVault(),
-          tooltip: 'Lock Vault Now',
-        ),
-        PopupMenuButton<int>(
-          icon: const Icon(Icons.more_vert, color: ObsidianTokens.mutedSilver),
-          color: ObsidianTokens.midnight,
-          onSelected: (value) {
-            setState(() {
-              _selectedIndex = value;
-              _selectedSubFilter = 'All';
-            });
-          },
-          itemBuilder: (context) => const [
-            PopupMenuItem(value: 5, child: Row(children: [Icon(Icons.password_outlined, color: ObsidianTokens.imperialViolet, size: 20), SizedBox(width: 12), Text('Password Generator', style: TextStyle(color: ObsidianTokens.platinum))])),
-            PopupMenuItem(value: 6, child: Row(children: [Icon(Icons.file_download_outlined, color: ObsidianTokens.antiqueGold, size: 20), SizedBox(width: 12), Text('Export Backup', style: TextStyle(color: ObsidianTokens.platinum))])),
-            PopupMenuItem(value: 7, child: Row(children: [Icon(Icons.settings_outlined, color: ObsidianTokens.emeraldSuccess, size: 20), SizedBox(width: 12), Text('Settings', style: TextStyle(color: ObsidianTokens.platinum))])),
-          ],
-        ),
-      ],
-    );
+  void search() {
+    if (tool) go(Section.all);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        focus.requestFocus();
+        query.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: query.text.length,
+        );
+      }
+    });
+    setState(() {});
   }
 
-  Widget _buildMultiRegionDesktopLayout() {
-    return Row(
-      children: [
-        // Compact Navigation Rail
-        NavigationRail(
-          backgroundColor: ObsidianTokens.midnight,
-          selectedIndex: _selectedIndex,
-          onDestinationSelected: (index) {
-            setState(() {
-              _selectedIndex = index;
-              _selectedSubFilter = 'All'; // Reset sub-filter when switching main sections
-            });
-          },
-          labelType: NavigationRailLabelType.all,
-          selectedIconTheme: const IconThemeData(color: ObsidianTokens.imperialViolet, size: 26),
-          selectedLabelTextStyle: const TextStyle(color: ObsidianTokens.imperialViolet, fontWeight: FontWeight.w800, fontSize: 12),
-          unselectedIconTheme: const IconThemeData(color: ObsidianTokens.mutedSilver, size: 22),
-          unselectedLabelTextStyle: const TextStyle(color: ObsidianTokens.mutedSilver, fontSize: 11),
-          destinations: const [
-            NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Overview')),
-            NavigationRailDestination(icon: Icon(Icons.vpn_key_outlined), selectedIcon: Icon(Icons.vpn_key), label: Text('Passwords')),
-            NavigationRailDestination(icon: Icon(Icons.credit_card_outlined), selectedIcon: Icon(Icons.credit_card), label: Text('Cards')),
-            NavigationRailDestination(icon: Icon(Icons.account_balance_outlined), selectedIcon: Icon(Icons.account_balance), label: Text('Banks')),
-            NavigationRailDestination(icon: Icon(Icons.note_alt_outlined), selectedIcon: Icon(Icons.note_alt), label: Text('Notes')),
-            NavigationRailDestination(icon: Icon(Icons.password_outlined), selectedIcon: Icon(Icons.password), label: Text('Generator')),
-            NavigationRailDestination(icon: Icon(Icons.backup_outlined), selectedIcon: Icon(Icons.backup), label: Text('Backup')),
-            NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
-          ],
-        ),
-        const VerticalDivider(thickness: 1, width: 1, color: ObsidianTokens.slateBorder),
-
-        // Contextual Sidebar for Filtering (Replacing horizontal chips)
-        if (_hasContextualSubNav()) _buildContextualSubNavPanel(),
-
-        // Main Workspace
-        Expanded(
-          child: _getSelectedWidget(),
-        ),
-      ],
-    );
-  }
-
-  bool _hasContextualSubNav() {
-    return _selectedIndex == 1 || _selectedIndex == 2 || _selectedIndex == 3 || _selectedIndex == 4;
-  }
-
-  Widget _buildContextualSubNavPanel() {
-    List<String> subItems = ['All'];
-    if (_selectedIndex == 1) subItems = ['All', 'Websites', 'Applications', 'Banking', 'Email', 'Social', 'Other'];
-    if (_selectedIndex == 2) subItems = ['All', 'Credit', 'Debit', 'Prepaid'];
-    if (_selectedIndex == 3) subItems = ['All', 'Savings', 'Current', 'Salary', 'Fixed Deposit'];
-    if (_selectedIndex == 4) subItems = ['All', 'General', 'Personal', 'Work', 'Crypto'];
-
-    return Container(
-      width: 180,
-      color: ObsidianTokens.graphite,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 20, 16, 12),
-            child: Text(
-              'CATEGORIES',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: ObsidianTokens.mutedSilver, letterSpacing: 1.2),
-            ),
-          ),
-          const Divider(height: 1, color: ObsidianTokens.slateBorder),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: subItems.length,
-              itemBuilder: (context, index) {
-                final item = subItems[index];
-                final isSelected = item.toLowerCase() == _selectedSubFilter.toLowerCase();
-
-                return InkWell(
-                  onTap: () {
-                    setState(() {
-                      _selectedSubFilter = item;
-                    });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: isSelected ? ObsidianTokens.imperialViolet.withValues(alpha: 0.15) : Colors.transparent,
-                      border: Border(
-                        left: BorderSide(
-                          color: isSelected ? ObsidianTokens.imperialViolet : Colors.transparent,
-                          width: 3,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      item,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                        color: isSelected ? ObsidianTokens.imperialViolet : ObsidianTokens.platinum,
-                      ),
-                    ),
+  Future<void> create() async {
+    final kind =
+        section.kind ??
+        await showModalBottomSheet<Kind>(
+          context: context,
+          showDragHandle: true,
+          useSafeArea: true,
+          builder: (ctx) => SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final k in Kind.values)
+                  ListTile(
+                    leading: Icon(k.icon, color: k.tint),
+                    title: Text(k.label),
+                    onTap: () => Navigator.pop(ctx, k),
                   ),
-                );
-              },
+              ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMobileBody() {
-    return _getSelectedWidget();
-  }
-
-  Widget _buildBottomNavBar() {
-    return BottomNavigationBar(
-      backgroundColor: ObsidianTokens.midnight,
-      currentIndex: _selectedIndex > 4 ? 4 : _selectedIndex,
-      selectedItemColor: ObsidianTokens.imperialViolet,
-      unselectedItemColor: ObsidianTokens.mutedSilver,
-      onTap: (index) {
-        if (index == 4) {
-          // Trigger More Menu or show Note list depending on design.
-          // Since BottomNavigationBar max is 5 items, index 4 is 'More'
-          // We can map it directly to Notes or a generic "More" view.
-          // Let's map it to Settings or just a list of the rest.
-        }
-        setState(() {
-          _selectedIndex = index;
-          _selectedSubFilter = 'All';
-        });
-      },
-      items: const [
-        BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), activeIcon: Icon(Icons.dashboard), label: 'Overview'),
-        BottomNavigationBarItem(icon: Icon(Icons.vpn_key_outlined), activeIcon: Icon(Icons.vpn_key), label: 'Passwords'),
-        BottomNavigationBarItem(icon: Icon(Icons.credit_card_outlined), activeIcon: Icon(Icons.credit_card), label: 'Cards'),
-        BottomNavigationBarItem(icon: Icon(Icons.account_balance_outlined), activeIcon: Icon(Icons.account_balance), label: 'Banks'),
-        BottomNavigationBarItem(icon: Icon(Icons.more_horiz), label: 'More'),
-      ],
-    );
-  }
-
-  Widget _getSelectedWidget() {
-    switch (_selectedIndex) {
-      case 0:
-        return _buildReconstructedDashboard();
-      case 1:
-        return PasswordListScreen(categoryFilter: _selectedSubFilter);
-      case 2:
-        return CardListScreen(categoryFilter: _selectedSubFilter);
-      case 3:
-        return BankListScreen(categoryFilter: _selectedSubFilter);
-      case 4:
-        return ResponsiveLayout.isDesktop(context) || ResponsiveLayout.isTablet(context)
-            ? const NoteListScreen()
-            : _buildMoreMenuMobile();
-      case 5:
-        return const GeneratorScreen();
-      case 6:
-        return const BackupRestoreScreen();
-      case 7:
-        return const SettingsScreen();
-      default:
-        return _buildReconstructedDashboard();
+        );
+    if (kind == null || !mounted) return;
+    final key = await editRecord(context, kind);
+    if (key != null && mounted) {
+      go(Section.all);
+      setState(() => selection = key);
     }
   }
 
-  Widget _buildReconstructedDashboard() {
-    final authService = context.watch<AuthService>();
-    final data = authService.vaultData;
-
-    final credCount = data?.credentials.length ?? 0;
-    final cardCount = data?.cards.length ?? 0;
-    final bankCount = data?.bankAccounts.length ?? 0;
-    final noteCount = data?.notes.length ?? 0;
-    final totalItems = credCount + cardCount + bankCount + noteCount;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SecurityStatusCard(
-            totalItems: totalItems,
-            isUnlocked: authService.isUnlocked,
-            biometricsEnabled: authService.biometricEnabled,
-            onLockTap: () => authService.lockVault(),
-          ),
-          const SizedBox(height: 24), 
-
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth > 900) {
-                // Desktop Three-Region Workspace
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Primary Workspace (Credentials & Notes)
-                    Expanded(
-                      flex: 60,
-                      child: Column(
-                        children: [
-                          _buildRichCredentialPreviewCard(data),
-                          const SizedBox(height: 16),
-                          _buildRichNotesPreviewCard(data),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    // Financial Workspace (Cards & Banks)
-                    Expanded(
-                      flex: 40,
-                      child: Column(
-                        children: [
-                          _buildRichCardPreviewCard(data),
-                          const SizedBox(height: 16),
-                          _buildRichBankPreviewCard(data),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              } else {
-                // Mobile compact stacking
-                return Column(
-                  children: [
-                    _buildRichCredentialPreviewCard(data),
-                    const SizedBox(height: 14),
-                    _buildRichCardPreviewCard(data),
-                    const SizedBox(height: 14),
-                    _buildRichBankPreviewCard(data),
-                    const SizedBox(height: 14),
-                    _buildRichNotesPreviewCard(data),
-                  ],
-                );
-              }
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRichCredentialPreviewCard(dynamic data) {
-    final credentials = (data?.credentials as List? ?? []).cast<dynamic>();
-    final count = credentials.length;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: ObsidianTokens.midnight,
-        borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-        border: Border.all(color: ObsidianTokens.slateBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
+  Widget sidebar() {
+    return Material(
+      color: ink,
+      child: SizedBox(
+        width: 214,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 18,
+                ),
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: ObsidianTokens.imperialViolet.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: ObsidianTokens.imperialViolet.withValues(alpha: 0.4)),
-                    ),
-                    child: const Icon(Icons.vpn_key_outlined, color: ObsidianTokens.imperialViolet, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Credentials Vault', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ObsidianTokens.platinum)),
-                      Text('$count logins encrypted', style: const TextStyle(fontSize: 12, color: ObsidianTokens.mutedSilver)),
-                    ],
-                  ),
-                ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.arrow_forward_ios, size: 16, color: ObsidianTokens.imperialViolet),
-                onPressed: () => setState(() {
-                  _selectedIndex = 1;
-                  _selectedSubFilter = 'All';
-                }),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: ObsidianTokens.slateBorder),
-          const SizedBox(height: 14),
-          if (credentials.isEmpty)
-            const Text('No credentials saved yet', style: TextStyle(fontSize: 13, color: ObsidianTokens.mutedSilver))
-          else
-            ...credentials.take(4).map((c) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12.0),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 16,
-                        backgroundColor: ObsidianTokens.imperialViolet.withValues(alpha: 0.1),
-                        child: Text((c.title as String)[0].toUpperCase(), style: const TextStyle(color: ObsidianTokens.imperialViolet, fontSize: 12, fontWeight: FontWeight.w700)),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(c.title as String, style: const TextStyle(fontWeight: FontWeight.w700, color: ObsidianTokens.platinum, fontSize: 13)),
-                            Text('${c.username as String} • ${c.category as String}', style: const TextStyle(fontSize: 11, color: ObsidianTokens.mutedSilver), overflow: TextOverflow.ellipsis),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                )),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRichCardPreviewCard(dynamic data) {
-    final cards = (data?.cards as List? ?? []).cast<dynamic>();
-    final count = cards.length;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: ObsidianTokens.midnight,
-        borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-        border: Border.all(color: ObsidianTokens.slateBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: ObsidianTokens.royalViolet.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: ObsidianTokens.royalViolet.withValues(alpha: 0.4)),
-                    ),
-                    child: const Icon(Icons.credit_card_outlined, color: ObsidianTokens.royalViolet, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Payment Cards', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ObsidianTokens.platinum)),
-                      Text('$count cards stored', style: const TextStyle(fontSize: 12, color: ObsidianTokens.mutedSilver)),
-                    ],
-                  ),
-                ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.arrow_forward_ios, size: 16, color: ObsidianTokens.royalViolet),
-                onPressed: () => setState(() {
-                  _selectedIndex = 2;
-                  _selectedSubFilter = 'All';
-                }),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: ObsidianTokens.slateBorder),
-          const SizedBox(height: 14),
-          if (cards.isEmpty)
-            const Text('No cards saved yet', style: TextStyle(fontSize: 13, color: ObsidianTokens.mutedSilver))
-          else
-            ...cards.take(2).map((c) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12.0),
-                  // Realistic card representation preview
-                  child: AspectRatio(
-                    aspectRatio: 1.586,
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF1E2330), Color(0xFF0F1219)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: ObsidianTokens.slateBorder),
-                        boxShadow: [
-                          BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 4)),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text((c.bankName as String).toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 1.2, color: ObsidianTokens.antiqueGold)),
-                              Text((c.cardNetwork as String).toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: ObsidianTokens.platinum)),
-                            ],
-                          ),
-                          Text(c.maskedCardNumber as String, style: const TextStyle(fontFamily: 'monospace', fontSize: 13, letterSpacing: 2.0, color: ObsidianTokens.platinum)),
-                          Text((c.cardholderName as String).toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: ObsidianTokens.mutedSilver)),
-                        ],
-                      ),
-                    ),
-                  ),
-                )),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRichBankPreviewCard(dynamic data) {
-    final banks = (data?.bankAccounts as List? ?? []).cast<dynamic>();
-    final count = banks.length;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: ObsidianTokens.midnight,
-        borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-        border: Border.all(color: ObsidianTokens.slateBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: ObsidianTokens.emeraldSuccess.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: ObsidianTokens.emeraldSuccess.withValues(alpha: 0.4)),
-                    ),
-                    child: const Icon(Icons.account_balance_outlined, color: ObsidianTokens.emeraldSuccess, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Bank Accounts', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ObsidianTokens.platinum)),
-                      Text('$count accounts linked', style: const TextStyle(fontSize: 12, color: ObsidianTokens.mutedSilver)),
-                    ],
-                  ),
-                ],
-              ),
-              IconButton(
-                icon: const Icon(Icons.arrow_forward_ios, size: 16, color: ObsidianTokens.emeraldSuccess),
-                onPressed: () => setState(() {
-                  _selectedIndex = 3;
-                  _selectedSubFilter = 'All';
-                }),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: ObsidianTokens.slateBorder),
-          const SizedBox(height: 14),
-          if (banks.isEmpty)
-            const Text('No bank accounts saved yet', style: TextStyle(fontSize: 13, color: ObsidianTokens.mutedSilver))
-          else
-            ...banks.take(3).map((b) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12.0),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: ObsidianTokens.graphite,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: ObsidianTokens.slateBorder),
-                    ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(10, 4, 0, 24),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(b.bankName as String, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: ObsidianTokens.platinum)),
-                            Text(b.accountType as String, style: const TextStyle(fontSize: 11, color: ObsidianTokens.mutedSilver)),
-                          ],
+                        CustomPaint(painter: Dial(), size: Size.square(34)),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Aegis Vault',
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: paper,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
-                        Text(b.maskedAccountNumber as String, style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: ObsidianTokens.emeraldSuccess)),
                       ],
                     ),
                   ),
-                )),
-        ],
+                  for (final s in Section.values) ...[
+                    if (s == Section.passwords || s == Section.reused)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 24, 0, 8),
+                        child: Text(
+                          s == Section.passwords ? 'COLLECTIONS' : 'TOOLS',
+                          style: eyebrow.copyWith(
+                            color: const Color(0xff9bc4ba),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ListTile(
+                      dense: true,
+                      minTileHeight: 46,
+                      shape: shape,
+                      minLeadingWidth: 20,
+                      horizontalTitleGap: 10,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                      ),
+                      leading: Icon(s.icon, size: 20),
+                      title: Text(
+                        s.label,
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                      textColor: paper,
+                      iconColor: mint,
+                      selectedTileColor: mint,
+                      selectedColor: ink,
+                      selected: s == section,
+                      onTap: () => go(s),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Divider(color: Color(0xff40615c)),
+            ListTile(
+              textColor: paper,
+              iconColor: mint,
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Lock vault'),
+              trailing: const Text(
+                'Ctrl L',
+                style: TextStyle(color: mint, fontSize: 12),
+              ),
+              onTap: context.read<AuthService>().lockVault,
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildRichNotesPreviewCard(dynamic data) {
-    final notes = (data?.notes as List? ?? []).cast<dynamic>();
-    final count = notes.length;
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: ObsidianTokens.midnight,
-        borderRadius: BorderRadius.circular(ObsidianTokens.radiusMedium),
-        border: Border.all(color: ObsidianTokens.slateBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: ObsidianTokens.antiqueGold.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: ObsidianTokens.antiqueGold.withValues(alpha: 0.4)),
+  void showRecord(Record r, bool wide) {
+    if (wide) {
+      setState(() => selection = r.key);
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) {
+          final data = ctx.watch<AuthService>().vaultData;
+          if (data == null) return const SizedBox();
+          final catalog = Catalog(data);
+          final current = catalog.byKey[r.key];
+          return Scaffold(
+            appBar: AppBar(
+              title: Text(r.kind.label),
+              actions: const [LockButton()],
+            ),
+            body: SafeArea(
+              child: current == null
+                  ? const SizedBox()
+                  : Inspector(
+                      current,
+                      key: ValueKey(r.key),
+                      reused:
+                          r.kind == Kind.login && catalog.reused.contains(r.id),
                     ),
-                    child: const Icon(Icons.note_alt_outlined, color: ObsidianTokens.antiqueGold, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Secure Notes', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ObsidianTokens.platinum)),
-                      Text('$count encrypted notes', style: const TextStyle(fontSize: 12, color: ObsidianTokens.mutedSilver)),
-                    ],
-                  ),
-                ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget records(bool wide) {
+    final filtered = index.filter(
+      query: query.text,
+      kind: section.kind,
+      favorites: section == Section.favorites,
+      category: category,
+      alphabetical: sort,
+      duplicates: section == Section.reused,
+    );
+    final current =
+        filtered.where((r) => r.key == selection).firstOrNull ??
+        filtered.firstOrNull;
+    final categories = <String>{
+      for (final r in index.records)
+        if (section.kind == r.kind) r.category,
+    };
+    if (section == Section.cards) {
+      categories.addAll(snapshot!.cards.map((c) => c.cardNetwork));
+    }
+    final list = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: TextField(
+            controller: query,
+            focusNode: focus,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            decoration: InputDecoration(
+              hintText: wide ? 'Search  ·  Ctrl F' : 'Search vault',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: query.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(query.clear),
+                      icon: const Icon(Icons.close),
+                    ),
+            ),
+            onChanged: (_) => setState(() => selection = null),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${filtered.length} ${filtered.length == 1 ? 'item' : 'items'}',
+                  style: caption,
+                ),
               ),
+              if (categories.isNotEmpty)
+                Flexible(
+                  flex: 2,
+                  child: PopupMenuButton<String>(
+                    tooltip: 'Category or network',
+                    onSelected: (s) =>
+                        setState(() => category = s.isEmpty ? null : s),
+                    itemBuilder: (_) => [
+                      for (final c in ['', ...categories])
+                        PopupMenuItem(
+                          value: c,
+                          child: Text(c.isEmpty ? 'All categories' : c),
+                        ),
+                    ],
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              category ?? 'Filter',
+                              overflow: TextOverflow.ellipsis,
+                              style: caption,
+                            ),
+                          ),
+                          const Icon(Icons.expand_more, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               IconButton(
-                icon: const Icon(Icons.arrow_forward_ios, size: 16, color: ObsidianTokens.antiqueGold),
-                onPressed: () => setState(() {
-                  _selectedIndex = 4;
-                  _selectedSubFilter = 'All';
-                }),
+                tooltip: sort ? 'Sort by recent' : 'Sort by name',
+                onPressed: () => setState(() => sort = !sort),
+                icon: Icon(
+                  sort ? Icons.sort_by_alpha : Icons.schedule,
+                  size: 20,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: ObsidianTokens.slateBorder),
-          const SizedBox(height: 14),
-          if (notes.isEmpty)
-            const Text('No secure notes saved yet', style: TextStyle(fontSize: 13, color: ObsidianTokens.mutedSilver))
-          else
-            ...notes.take(3).map((n) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10.0),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.sticky_note_2_outlined, size: 16, color: ObsidianTokens.antiqueGold),
-                      const SizedBox(width: 10),
-                      Text(n.title as String, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: ObsidianTokens.platinum)),
-                    ],
+        ),
+        const Divider(),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      children: [
+                        Icon(section.icon, color: muted, size: 34),
+                        const SizedBox(height: 12),
+                        Text(
+                          query.text.isNotEmpty || category != null
+                              ? 'No matches'
+                              : switch (section) {
+                                  Section.favorites =>
+                                    'Star records to find them here',
+                                  Section.reused =>
+                                    'No repeated login passwords',
+                                  _ => 'No items here yet',
+                                },
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        if (query.text.isNotEmpty || category != null)
+                          TextButton(
+                            onPressed: () => go(section),
+                            child: const Text('Clear filters'),
+                          ),
+                      ],
+                    ),
                   ),
-                )),
-        ],
-      ),
+                )
+              : ListView.separated(
+                  key: ValueKey(section),
+                  padding: const EdgeInsets.only(bottom: 94),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const Divider(indent: 66),
+                  itemBuilder: (context, i) {
+                    final r = filtered[i];
+                    final selected = wide && current?.key == r.key;
+                    return Material(
+                      color: selected ? mint : Colors.transparent,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 3,
+                        ),
+                        leading: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(9),
+                            color: r.kind.tint.withValues(alpha: .09),
+                          ),
+                          child: Icon(
+                            r.kind.icon,
+                            size: 21,
+                            color: r.kind.tint,
+                          ),
+                        ),
+                        title: Text(
+                          r.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          r.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: caption,
+                        ),
+                        trailing: r.favorite
+                            ? const Icon(Icons.star, color: brass, size: 18)
+                            : r.protected
+                            ? const Icon(Icons.lock_outline, size: 18)
+                            : null,
+                        selected: selected,
+                        onTap: () => showRecord(r, wide),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+    if (!wide) return list;
+    return Row(
+      children: [
+        SizedBox(width: 348, child: list),
+        const VerticalDivider(width: 1),
+        Expanded(
+          child: ColoredBox(
+            color: Colors.white,
+            child: current == null
+                ? const Center(child: Text('Select a record', style: caption))
+                : Inspector(
+                    current,
+                    key: ValueKey(current.key),
+                    reused:
+                        current.kind == Kind.login &&
+                        index.reused.contains(current.id),
+                  ),
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildMoreMenuMobile() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
+  @override
+  Widget build(BuildContext context) {
+    final data = context.watch<AuthService>().vaultData;
+    if (data == null) return const SizedBox();
+    if (data != snapshot) {
+      snapshot = data;
+      index = Catalog(data);
+    }
+    final wide =
+        MediaQuery.sizeOf(context).width >= 940 &&
+        MediaQuery.textScalerOf(context).scale(14) < 19;
+    const tabs = [
+      Section.all,
+      Section.favorites,
+      Section.generator,
+      Section.settings,
+    ];
+    final tab = tabs.contains(section) ? tabs.indexOf(section) : 0;
+    final main = Column(
       children: [
-        ListTile(
-          leading: const Icon(Icons.note_alt_outlined, color: ObsidianTokens.antiqueGold),
-          title: const Text('Secure Notes', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w700)),
-          trailing: const Icon(Icons.chevron_right, color: ObsidianTokens.mutedSilver),
-          onTap: () {
-            setState(() {
-              _selectedIndex = 4;
-            });
-          },
-        ),
-        const Divider(color: ObsidianTokens.slateBorder),
-        ListTile(
-          leading: const Icon(Icons.password_outlined, color: ObsidianTokens.imperialViolet),
-          title: const Text('Password Generator', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w700)),
-          trailing: const Icon(Icons.chevron_right, color: ObsidianTokens.mutedSilver),
-          onTap: () {
-            setState(() {
-              _selectedIndex = 5;
-            });
-          },
-        ),
-        const Divider(color: ObsidianTokens.slateBorder),
-        ListTile(
-          leading: const Icon(Icons.backup_outlined, color: ObsidianTokens.royalViolet),
-          title: const Text('Backup & Recovery', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w700)),
-          trailing: const Icon(Icons.chevron_right, color: ObsidianTokens.mutedSilver),
-          onTap: () {
-            setState(() {
-              _selectedIndex = 6;
-            });
-          },
-        ),
-        const Divider(color: ObsidianTokens.slateBorder),
-        ListTile(
-          leading: const Icon(Icons.settings_outlined, color: ObsidianTokens.emeraldSuccess),
-          title: const Text('Settings', style: TextStyle(color: ObsidianTokens.platinum, fontWeight: FontWeight.w700)),
-          trailing: const Icon(Icons.chevron_right, color: ObsidianTokens.mutedSilver),
-          onTap: () {
-            setState(() {
-              _selectedIndex = 7;
-            });
+        if (!wide &&
+            !tool &&
+            section != Section.favorites &&
+            MediaQuery.viewInsetsOf(context).bottom == 0)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                for (final s in [
+                  Section.all,
+                  Section.passwords,
+                  Section.banks,
+                  Section.cards,
+                  Section.notes,
+                  Section.reused,
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      showCheckmark: false,
+                      label: Text(s.label),
+                      selected: s == section,
+                      onSelected: (_) => go(s),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: switch (section) {
+            Section.generator => const GeneratorScreen(),
+            Section.settings => const SettingsScreen(),
+            _ => records(wide),
           },
         ),
       ],
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): search,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            create(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          appBar: wide
+              ? null
+              : AppBar(
+                  title: Text(
+                    section == Section.all ? 'Aegis Vault' : section.label,
+                  ),
+                  actions: const [LockButton()],
+                ),
+          body: SafeArea(
+            child: wide
+                ? Row(
+                    children: [
+                      sidebar(),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 14,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(section.label, style: heading),
+                                  ),
+                                  if (!tool)
+                                    FilledButton.icon(
+                                      onPressed: () => create(),
+                                      icon: const Icon(Icons.add),
+                                      label: const Text('New item'),
+                                    ),
+                                  const SizedBox(width: 12),
+                                  const LockButton(),
+                                ],
+                              ),
+                            ),
+                            const Divider(),
+                            Expanded(child: main),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                : main,
+          ),
+          floatingActionButton:
+              wide || tool || MediaQuery.viewInsetsOf(context).bottom > 0
+              ? null
+              : FloatingActionButton(
+                  tooltip: 'New item',
+                  backgroundColor: pine,
+                  foregroundColor: Colors.white,
+                  onPressed: () => create(),
+                  child: const Icon(Icons.add),
+                ),
+          bottomNavigationBar:
+              wide || MediaQuery.viewInsetsOf(context).bottom > 0
+              ? null
+              : NavigationBar(
+                  selectedIndex: tab,
+                  onDestinationSelected: (i) => go(tabs[i]),
+                  destinations: [
+                    for (final s in tabs)
+                      NavigationDestination(
+                        icon: Icon(s.icon),
+                        label: s == Section.all ? 'Vault' : s.label,
+                      ),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }

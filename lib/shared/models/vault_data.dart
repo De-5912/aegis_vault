@@ -55,8 +55,9 @@ class VaultData {
     final map = jsonDecode(jsonStr) as Map<String, dynamic>;
     for (final name in ['credentials', 'cards', 'bankAccounts', 'notes']) {
       final rows = map[name];
-      if (rows is! List)
+      if (rows is! List) {
         throw const FormatException('Missing vault collection');
+      }
       final ids = <String>{};
       for (final row in rows) {
         if (row is! Map ||
